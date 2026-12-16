@@ -10,7 +10,7 @@ typedef struct {
 } audio_state;
 static void audio_push(audio_state *a,const void *src,int n){
     int64_t t=esp_timer_get_time();
-    push('A',src,n);
+    if(!stop_speech())push('A',src,n);
     a->usb_us+=esp_timer_get_time()-t;
 }
 static void ram_send(audio_state *a){
@@ -21,6 +21,7 @@ static void ram_send(audio_state *a){
 static bool flush_audio(audio_state *a){
     ram_send(a);
     for(int pos=0;pos<a->pending;pos+=2048){
+        if(stop_speech())return false;
         int n=a->pending-pos>2048?2048:a->pending-pos;
         if(esp_partition_read(a->part,pos,buf,n)!=ESP_OK)return false;
         audio_push(a,buf,n);

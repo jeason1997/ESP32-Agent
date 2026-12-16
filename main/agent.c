@@ -62,9 +62,20 @@ static int receive(void){
 #include <math.h>
 
 
+// 朗读期间串口只接收固定长度的停止帧，独立存放，不能覆盖音频缓冲。
+static bool stopped;
+static bool stop_speech(void){
+    if(stopped)return true;
+    frame h;
+    int n=usb_serial_jtag_read_bytes(&h,sizeof h,0);
+    if(n>0&&(n==sizeof h||read_all((uint8_t*)&h+n,sizeof h-n))&&
+       h.magic[0]=='C'&&h.magic[1]=='3'&&h.op=='X'&&!h.len&&!h.crc)stopped=true;
+    return stopped;
+}
 #include "mic.h"
 #include "audio.h"
 #include "history.h"
+#include "device.h"
 #include "speech.h"
 static bool write_http(esp_http_client_handle_t c,const char *s){
     int left=strlen(s);
@@ -83,13 +94,14 @@ static bool request(bool audio,const char *a,int photo,const char *tail){
     esp_http_client_config_t conf={
         .url=asr?"https://api.deepseek.com/v1/tools/asr":audio?"https://api.deepseek.com/v1/tools/tts":"https://api.deepseek.com/chat/completions",
         .method=HTTP_METHOD_POST,.crt_bundle_attach=esp_crt_bundle_attach,
-        .timeout_ms=60000,.buffer_size=2048,.buffer_size_tx=1024,
+        .timeout_ms=audio?6000:60000,.buffer_size=2048,.buffer_size_tx=1024,
         .disable_auto_redirect=true,.save_client_session=true,.keep_alive_enable=true
     };
     esp_http_client_handle_t c=session;
     bool cold=!c||!last_http||started-last_http>30000000;
     if(c){
         if(cold)esp_http_client_close(c);
+        esp_http_client_set_timeout_ms(c,conf.timeout_ms);
         esp_http_client_set_url(c,conf.url);
         esp_http_client_set_method(c,HTTP_METHOD_POST);
     }else c=esp_http_client_init(&conf);
@@ -101,10 +113,11 @@ static bool request(bool audio,const char *a,int photo,const char *tail){
     int used=0;
     audio_state sound={0};
     if(cold)msg('M',"TLS");
-    esp_err_t rc=esp_http_client_open(c,strlen(a)+strlen(tail)+(asr?44+samples:4*((photo+2)/3)));
+    esp_err_t rc=esp_http_client_open(c,strlen(a)+strlen(tail)+(asr?recorded:4*((photo+2)/3)));
+    if(audio&&stop_speech())goto done;
     if(rc!=ESP_OK&&!cold){
         esp_http_client_close(c);
-        rc=esp_http_client_open(c,strlen(a)+strlen(tail)+(asr?44+samples:4*((photo+2)/3)));
+        rc=esp_http_client_open(c,strlen(a)+strlen(tail)+(asr?recorded:4*((photo+2)/3)));
     }
     if(rc!=ESP_OK){
         int tls=0,flags=0;
@@ -144,6 +157,7 @@ static bool request(bool audio,const char *a,int photo,const char *tail){
     }
     msg('M',"DATA");
     while(!esp_http_client_is_complete_data_received(c)){
+        if(audio&&stop_speech())goto done;
         int64_t start=esp_timer_get_time();
         int n=esp_http_client_read(c,(char*)buf,2048);
         int64_t dt=esp_timer_get_time()-start;
@@ -174,7 +188,7 @@ done:
     if(err)esp_http_client_close(c);
     session=c;
     last_http=err?0:esp_timer_get_time();
-    if(err)msg('!',err);
+    if(err&&!(audio&&stopped))msg('!',err);
     return !err;
 }
 static char *quote(const char *s){
@@ -184,16 +198,18 @@ static char *quote(const char *s){
     return q;
 }
 #include "program.h"
+bool run_io(const char *code,char *out,size_t cap);
 #include "tools.h"
 static void listen_and_ask(char mode,int photo){
-    bool ok=capture();
+    if(session){esp_http_client_close(session);last_http=0;}
+    bool ok=capture(buf[4]);
     if(ok){
         msg('M',"ASR");
-        ok=request(false,"--c3mic29\r\nContent-Disposition: form-data; name=\"file\"; filename=\"in.wav\"\r\nContent-Type: audio/wav\r\n\r\n",-1,"\r\n--c3mic29--\r\n");
-    }else msg('!',"microphone timeout");
-    if(store&&recorded)esp_partition_erase_range(store,0,(recorded+4095)&~4095);
+        ok=request(false,"--c3mic29\r\nContent-Disposition: form-data; name=\"file\"; filename=\"in.ogg\"\r\nContent-Type: audio/ogg\r\n\r\n",-1,"\r\n--c3mic29--\r\n");
+    }else msg('!',"未收到有效录音，请在录音就绪后说话");
+    cJSON *root=ok?cJSON_Parse(resp):NULL;
+    clear_recording();
     if(!ok)return;
-    cJSON *root=cJSON_Parse(resp);
     char *text=cJSON_GetStringValue(cJSON_GetObjectItem(root,"text"));
     if(text&&*text){msg('V',text);ask(mode,photo,text);}
     else msg('!',"ASR empty");
@@ -207,17 +223,34 @@ void app_main(void){
     esp_log_level_set("*",ESP_LOG_NONE);
     bool storage=nvs_flash_init_partition("dialog")==ESP_OK;
 
+    if(storage)start_device();
     for(;;){
         int f=receive(),n=f&65535;
         char op=f>>16;
         if(!op)continue;
+        if(op=='X')continue;
+        if(op=='Z'&&db&&pending_reply&&!n){
+            stopped=false;
+            if(authorize())speak_reply(pending_reply);
+            else msg('!',"语音服务未就绪");
+            memset(auth,0,sizeof auth);
+            free(pending_reply);pending_reply=NULL;
+            push('E',NULL,0);
+            continue;
+        }
+        free(pending_reply);pending_reply=NULL;
         if(op=='H'){
             memset(auth,0,sizeof auth);
-            if(storage&&open_dialog(n==4&&!memcmp(buf,"test",4)))msg('H',"C3-3");
+            if(storage&&open_dialog(n==4&&!memcmp(buf,"test",4)))msg('H',"C3-9");
             else msg('!',"dialog storage unavailable");
             continue;
         }
         if(!db){msg('!',"hello required");continue;}
+        if(op=='T'&&testing&&n){
+            bool ok=run_io((char*)buf,resp,sizeof resp);
+            msg(ok?'T':'!',resp);continue;
+        }
+        if(op=='B'&&testing&&n<=1){test_capture(n?buf[0]:2);continue;}
         if(op=='J'){restore();continue;}
         if(op=='L'||op=='Y'){offline_program(op=='Y',n);continue;}
         if(op=='N'){if(reset_dialog())msg('N',"OK");else msg('!',"clear failed");continue;}
@@ -228,30 +261,28 @@ void app_main(void){
             screen_w=dims[0];screen_h=dims[1];
             push('G',dims,4);continue;
         }
-        if(op=='W'){
-            if(join_ap(buf,n)!='w'){msg('!',"WiFi config");continue;}
-            esp_netif_ip_info_t ip={0};
-            for(int i=0;i<150;i++){
-                esp_netif_get_ip_info(sta,&ip);
-                if(ip.ip.addr)break;
-                vTaskDelay(pdMS_TO_TICKS(100));
-            }
-            char addr[24];snprintf(addr,sizeof addr,IPSTR,IP2STR(&ip.ip));
-            if(ip.ip.addr)msg('W',addr);else msg('!',"WiFi DHCP");
-        }else if(op=='K'&&n>5&&n<180){
-            uint32_t now;memcpy(&now,buf,4);
-            struct timeval tv={.tv_sec=now};settimeofday(&tv,NULL);
-            strcpy(auth,"Bearer ");strcat(auth,(char*)buf+4);
-            memset(buf,0,n);msg('K',"OK");
-        }else if((op=='Q'||op=='D'||op=='T')&&n>4&&auth[0]){
+        if(op=='C'){
+            bool ok=provision(n);
+            memset(buf,0,sizeof buf);
+            if(ok)msg('C',"OK");else msg('!',"配置无效或存储失败");
+        }else if(op=='W'&&!n){
+            network_ready();
+        }else if(op=='O'){
+            char status[384];
+            describe_device(status,sizeof status);
+            msg('O',status);
+        }else if(op=='V'){
+            if(n&&(!set_voice((char*)buf))){msg('!',"无效音色");continue;}
+            msg('V',voice_id());
+        }else if((op=='Q'||op=='D')&&n>4){
+            if(!authorize()){msg('!',"请检查设备配置及校时状态");continue;}
             uint32_t len;memcpy(&len,buf,4);
             if(len<=4*1024*1024){
-                if(n==5&&buf[4]==1)listen_and_ask(op,len);
+                if(n==5&&buf[4]>=1&&buf[4]<=4)listen_and_ask(op,len);
                 else ask(op,len,(char*)buf+4);
-            }
+            }else msg('!',"invalid image size");
 
             memset(auth,0,sizeof auth);
-            push('E',NULL,0);
-        }
+        }else msg('!',"不支持的命令");
     }
 }

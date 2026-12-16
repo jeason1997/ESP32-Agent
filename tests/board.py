@@ -16,16 +16,16 @@ def run(q='',pic='',speak=False,**kw):
         print(msg,flush=True)
         messages.append(msg)
         if p:pictures.append(p)
-    simulator.run(port,simulator.vault.load()[2],q,pic,False,speak,emit,mute=True,testing=True,
+    simulator.run(port,q,pic,False,speak,emit,mute=True,testing=True,
         on_script=lambda *a:scripts.append(a),**kw)
     return '\n'.join(messages)
 pictures=[]
 scripts=[]
 run(reset=True)
-src='clear(0x445566);pixel(0,0,0xff0000);rect(2,3,2,1,0x123456)'
+src='local t="abc"; if t:sub(2,2)=="b" and t:byte(1)==97 and string.len(t)==3 and device().uptime>=0 then clear(0x445566) end;pixel(0,0,0xff0000);rect(2,3,2,1,0x123456)'
 run(script=src,screen=(13,9))
 with Image.open(pictures[-1]) as im:
-    assert im.size==(13,9) and im.getpixel((0,0))==(255,0,0) and im.getpixel((3,3))==(18,52,86)
+    assert im.size==(13,9) and im.getpixel((0,0))==(255,0,0) and im.getpixel((3,3))==(18,52,86) and im.getpixel((1,1))==(68,85,102)
 for bad in ['os.execute("x")','while true do end','local t={} for i=1,50000 do t[i]=i end','clear(1);show();bad()','local f=ipairs({});f(1,2)','local =']:
     try:run(script=bad)
     except IOError as e:
@@ -57,7 +57,14 @@ assert scripts==[saved]
 run(replay=True)
 if '--online' in sys.argv:
     assert '蓝鲸73' in log
+    reply=run('你会讲粤语吗？')
+    assert 'DeepSeek ·' in reply and not any(word in reply for word in ('红心','愛心','爱心','画图','绘图','像素','8x8','8×8'))
+    assert 'get_device_status' in run('现在是几月几号星期几，几点？芯片温度是多少？')
+    assert '已保存音色' in run(voice_id='tide')
     assert '蓝鲸73' in run('我刚才的测试代号是什么？只回复代号。',speak=True)
+    count=len(pictures)
+    reply=run('把上次画的红心改成蓝色，保留原来的大小和背景')
+    assert '读取上一次 AI 绘图' in reply and len(pictures)>count and scripts[-1][:2]==(8,8)
     assert 'get_device_status' in run('通过设备工具获取当前WiFi信号强度')
     assert 'DeepSeek ·' in run('图上有什么？',pictures[2])
 run(reset=True)

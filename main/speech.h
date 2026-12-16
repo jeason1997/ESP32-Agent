@@ -8,7 +8,7 @@ static esp_transport_handle_t voice_tls;
 static bool ticket;
 static bool ws_text(esp_transport_handle_t ws,char *s){
     int n=strlen(s);
-    return esp_transport_ws_send_raw(ws,WS_TRANSPORT_OPCODES_TEXT|WS_TRANSPORT_OPCODES_FIN,s,n,12000)==n;
+    return esp_transport_ws_send_raw(ws,WS_TRANSPORT_OPCODES_TEXT|WS_TRANSPORT_OPCODES_FIN,s,n,5000)==n;
 }
 static void metric(const char *stage,int64_t start,int bytes){
     char message[112];
@@ -30,16 +30,19 @@ static bool opus_play(const char *quoted){
     if(ticket)esp_transport_ssl_session_ticket_operation(voice_tls,ESP_TRANSPORT_SESSION_TICKET_USE);
     esp_transport_handle_t ws=esp_transport_ws_init(voice_tls);
     if(!ws)return false;
-    esp_transport_ws_config_t cfg={.ws_path="/v1/tools/tts?format=opus",.auth=auth};
+    char path[96];
+    snprintf(path,sizeof path,"/v1/tools/tts?format=opus&voice_id=%s",voice_id());
+    esp_transport_ws_config_t cfg={.ws_path=path,.auth=auth};
     char *event=NULL;
     int count=0,compressed=0;
     int64_t cpu=0;
     bool ok=false;
     if(esp_transport_ws_set_config(ws,&cfg)!=ESP_OK)goto finish;
-    if(esp_transport_connect(ws,"api.deepseek.com",443,25000)<0){
+    if(esp_transport_connect(ws,"api.deepseek.com",443,7000)<0){
         metric("wsfail",begin,esp_transport_ws_get_upgrade_request_status(ws));
         goto finish;
     }
+    if(stop_speech())goto finish;
     ticket=esp_transport_ssl_session_ticket_operation(voice_tls,ESP_TRANSPORT_SESSION_TICKET_SAVE)==ESP_OK;
     metric("wss",begin,ticket);
     if(asprintf(&event,"{\"event\":\"text\",\"text\":%s}",quoted)<0)goto finish;
@@ -50,7 +53,11 @@ static bool opus_play(const char *quoted){
     if(opus_decoder_init(decoder,24000,1)!=OPUS_OK)goto finish;
     int16_t pcm[2880];
     int64_t last=esp_timer_get_time();
-    while(esp_timer_get_time()-last<18000000){
+    while(esp_timer_get_time()-last<12000000){
+        if(stop_speech())break;
+        int ready=esp_transport_poll_read(ws,150);
+        if(ready<0)break;
+        if(!ready)continue;
         int n=esp_transport_read(ws,(char*)buf,sizeof buf-1,5000);
         if(n<0)break;
         if(!n)continue;
@@ -85,6 +92,7 @@ finish:
     free(event);
     esp_transport_close(ws);
     esp_transport_destroy(ws);
+    if(stop_speech())return true;
     metric("wire",begin,compressed);
     if(count){
         char line[90];

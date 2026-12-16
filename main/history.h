@@ -56,19 +56,22 @@ static void remember(const char *q,const char *answer){
 }
 static bool load_program(program_t *p){
     size_t n=sizeof(*p);
-    return db&&nvs_get_blob(db,"last_lua",p,&n)==ESP_OK&&n==sizeof(*p)&&
+    memset(p,0,sizeof(*p));
+    return db&&nvs_get_blob(db,"last_lua",p,&n)==ESP_OK&&(n==sizeof(*p)||n==4102)&&
+           memchr(p->code,0,n-4)&&
            valid_size(p->w,p->h)&&!p->code[SCRIPT_MAX]&&p->code[0];
 }
 static void send_program(const program_t *p){
     push('S',p,4+strlen(p->code));
 }
-static void restore(void){
+// 隔离恢复记录的局部变量，避免内联后挤占 Opus 编码的调用栈。
+static __attribute__((noinline)) void restore(void){
     record_t r;
     for(uint32_t i=head>RETAIN?head-RETAIN:0;i<head;i++){
         if(lookup(i+1,&r)&&r.seq==i+1){msg('u',r.user);msg('a',r.answer);}
     }
-    program_t p;
-    if(load_program(&p))send_program(&p);
+    program_t *p=(program_t*)resp;
+    if(load_program(p))send_program(p);
     push('E',NULL,0);
 }
 static char *context(void){

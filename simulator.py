@@ -2,7 +2,7 @@ import os, io, struct, zlib, time, threading, voice
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog
-import serial, vault, camera, json
+import serial, camera, json, uuid
 from serial.tools.list_ports import comports
 from PIL import Image, ImageTk, ImageOps
 
@@ -46,6 +46,19 @@ class Board:
         if len(data)!=n or zlib.crc32(data)!=crc:raise IOError('USB 数据校验失败')
         if op==b'!':raise IOError('设备 · '+data.decode())
         return op.decode(),data
+    def speech_frame(self,limit):
+        # 等待首包时也能响应停止；保持读取，直到板端释放本次会话。
+        end=time.monotonic()+limit
+        while True:
+            if voice.stop.is_set() and not self.cancel_sent:
+                self.send('X')
+                self.cancel_sent=True
+            if self.s.in_waiting>=HEADER.size:break
+            if time.monotonic()>=end:
+                if not self.cancel_sent:self.send('X')
+                raise IOError('朗读响应超时')
+            time.sleep(.012)
+        return self.read()
     def cmd(self,op,data=b''):
         self.send(op,data)
         reply,result=self.read(sync=op=='H')
@@ -74,8 +87,8 @@ def bmp_size(data):
         raise IOError('BMP 文件头或长度异常')
     return size
 
-def run(port,key,q,path,draw,speak,emit,mic=False,mute=False,reset=False,screen=None,
-        testing=False,restore=False,script=None,replay=False,on_script=None):
+def run(port,q,path,draw,speak,emit,mic=None,mute=False,reset=False,screen=None,
+        testing=False,restore=False,script=None,replay=False,on_script=None,config=None,voice_id=None,on_voice=None,automatic=True,pause=1.8,on_phase=None):
     jpeg=b''
     if path:
         if draw:raise ValueError('绘图前请移除附件')
@@ -83,9 +96,10 @@ def run(port,key,q,path,draw,speak,emit,mic=False,mute=False,reset=False,screen=
         else:
             with Image.open(path) as src:jpeg=camera.prepare(src)
         if not q:q='请用中文描述图片。'
-    b=Board(port)
-    speaker=source=None
+    source=mic
+    b=speaker=None
     try:
+        b=Board(port)
         b.s.timeout=1
         try:
             hello=b.cmd('H',b'test' if testing else b'')
@@ -93,7 +107,7 @@ def run(port,key,q,path,draw,speak,emit,mic=False,mute=False,reset=False,screen=
             b.s.reset_input_buffer()
             b.s.timeout=5
             hello=b.cmd('H',b'test' if testing else b'')
-        if hello!=b'C3-3':raise IOError('需要新版固件')
+        if hello!=b'C3-9':raise IOError('需要新版固件')
         dims=dimensions(*(screen or get_screen()))
         packet=struct.pack('<HH',*dims)
         if b.cmd('G',packet)!=packet:raise IOError('屏幕配置未确认')
@@ -101,43 +115,66 @@ def run(port,key,q,path,draw,speak,emit,mic=False,mute=False,reset=False,screen=
             if b.cmd('N')!=b'OK':raise IOError('重置失败')
             emit('新对话 · 已清除 C3 上的历史')
             return
-        b.s.timeout=20
+        b.s.timeout=48
+        if config is not None:
+            name,password,key=[v.encode() for v in config]
+            if not (1<=len(name)<=32 and len(password)<=63 and 5<=len(key)<=175):
+                raise ValueError('请检查 WiFi 名称、密码和 API 密钥')
+            if b.cmd('C',bytes([len(name),len(password)])+name+password+key)!=b'OK':
+                raise IOError('设备未保存配置')
+            emit('已写入设备，正在连接 WiFi 并校时…')
+        if voice_id is not None or restore:
+            selected=b.cmd('V',(voice_id or '').encode()).decode()
+            if on_voice:on_voice(selected)
+            if voice_id is not None:
+                emit('设备已保存音色 · '+selected)
+                return
         raw=b''
         if restore:b.send('J')
         elif replay:b.send('Y')
         elif script is not None:
             raw=script.encode()
-            if not 1<=len(raw)<=4096 or b'\0' in raw:raise ValueError('Lua 脚本应为 1–4096 字节')
+            if not 1<=len(raw)<=8192 or b'\0' in raw:raise ValueError('Lua 脚本应为 1–8192 字节')
             b.send('L',struct.pack('<HHH',*dims,len(raw)))
         else:
-            ssid,pwd,_=vault.load()
-            name=ssid.encode()
-            config=bytes([len(name)])+name+pwd.encode()
-            try:ip=b.cmd('W',config)
-            except IOError as exc:
-                if 'WiFi DHCP' not in str(exc):raise
-                emit('WiFi 尚未分配地址，正在重连…')
-                ip=b.cmd('W',config)
-            emit('ESP32-设备 · WiFi '+ip.decode())
-            if not (q or path or mic):return
-            if not key or len(key.encode())>175:raise ValueError('请检查密钥')
-            prompt=bytes([1]) if mic else q.encode()
+            if not (q or path or mic) and config is None:
+                emit(b.cmd('O').decode())
+                return
+            ip=b.cmd('W')
+            if config is not None:
+                emit(b.cmd('O').decode())
+                return
+            emit('ESP32-C3 · WiFi '+ip.decode())
+            if mic is not None:
+                first=next(source,None)
+                if first is None:raise ValueError('已停止，未采集到声音')
+                prompt=bytes([{1.2:3,1.8:1,2.7:4}[pause] if automatic else 2])
+            else:prompt=q.encode()
             if len(prompt)>2044:raise ValueError('问题过长')
-            b.cmd('K',struct.pack('<I',int(time.time()))+key.encode())
             b.s.timeout=100
-            b.send('D' if draw else 'T' if speak else 'Q',struct.pack('<I',len(jpeg))+prompt)
+            b.send('D' if draw else 'Q',struct.pack('<I',len(jpeg))+prompt)
             if not mic:emit('设备正在请求 Flash…')
         frames=0
+        confirmed=False
         pos=0
-        stamp=str(time.time_ns())
+        stamp=uuid.uuid4().hex
         art=bytearray()
+        speech=False
+        idle=18
+        def set_phase(text):
+            if on_phase:on_phase(text)
         while True:
-            op,data=b.read()
+            if speech:
+                try:op,data=b.speech_frame(idle)
+                except IOError as exc:
+                    if not voice.stop.is_set():emit('朗读中断 · '+str(exc))
+                    break
+            else:op,data=b.read()
             if op=='U':
-                if source is None:
-                    source=voice.microphone()
-                    emit('正在录音，请说话…')
-                b.send('U',next(source,b''))
+                if source is None:raise IOError('设备意外请求麦克风数据')
+                frame=first if first is not None else next(source,b'')
+                first=None
+                b.send('U',frame)
                 continue
             if source is not None:
                 source.close()
@@ -147,6 +184,12 @@ def run(port,key,q,path,draw,speak,emit,mic=False,mute=False,reset=False,screen=
                 pos+=2048
             elif op in ('u','a'):
                 emit(('\n你  ·  ' if op=='u' else 'DeepSeek · ')+data.decode())
+            elif op=='K':
+                if art or not frames or data!=struct.pack('<HH',w,h):
+                    b.send('K')
+                    raise IOError('没有收到尺寸匹配的完整画面')
+                b.send('K',data)
+                confirmed=True
             elif op=='S':
                 w,h=struct.unpack_from('<HH',data)
                 code=data[4:].decode()
@@ -156,10 +199,22 @@ def run(port,key,q,path,draw,speak,emit,mic=False,mute=False,reset=False,screen=
                 b.send('I',jpeg[pos:pos+768])
                 pos+=768
             elif op=='M':
+                if data==b'ASR':set_phase('识别语音…')
+                elif data==b'LUA':set_phase('绘图中…')
+                elif data==b'TTS':set_phase('合成语音…')
+                elif data in (b'HTTP',b'DATA') and not speech:set_phase('等待回复…')
+                elif data.startswith((b'OPUS ',b'PCM ')):idle=2
                 status={b'TLS':'板端 TLS 握手',b'HTTP':'已发送请求',b'DATA':'正在接收响应',b'ASR':'语音识别',b'TTS':'语音合成'}
                 status.update({b'REPAIR':'脚本或参数有误，正在请模型修正一次',b'CACHE':'接收偏慢，正在板上缓冲语音',b'LIVE':'实时播放模式',b'DEVICE':'get_device_status · 读取板端状态'})
-                status.update({b'LUA':'板端执行 Lua',b'SAVE_ERROR':'板端存储失败，本次内容可能无法恢复'})
-                if data.startswith(b'Rendered '):emit('设备 · '+data.decode())
+                status.update({b'PREVIEW':'板端已生成复查缩略图',b'IO':'板端执行外设操作',b'RECALL':'读取上一次 AI 绘图',b'LUA':'板端执行 Lua',b'SAVE_ERROR':'板端存储失败，本次内容可能无法恢复'})
+                if data==b'DRAW_RETRY':emit('设备 · 尚未出图，正在补调绘图工具…')
+                elif data.startswith(b'IO '):emit('设备 · '+data.decode(errors='replace'))
+                elif data==b'NO_SPEECH':emit('8 秒未检测到连续语音')
+                elif data.startswith(b'MIC '):
+                    _,ms,size,flash,cpu,peak,stack=data.split()
+                    emit(f'录音 {int(ms)/1000:.2f} 秒 · Ogg Opus {int(size)/1024:.1f} KiB · 板端编码 {int(cpu)} ms · Flash {int(flash)//1024} KiB')
+                elif data==b'MIC_RAM':emit('设备内存不足，无法启动录音编码')
+                elif data.startswith(b'Rendered '):emit('设备 · '+data.decode())
                 elif data.startswith(b'STAT '):
                     _,phase,ms,value,heap,stack=data.split()
                     if phase in (b'connect',b'reuse'):
@@ -175,12 +230,24 @@ def run(port,key,q,path,draw,speak,emit,mic=False,mute=False,reset=False,screen=
                     _,size,read,usb,gap=data.split()
                     emit(f'语音 {int(size)/48000:.1f} 秒 · HTTPS 读取 {int(read)/1000:.1f} 秒 · 最长间隔 {int(gap)} ms')
                 else:emit('设备 · '+status.get(data,'处理中'))
-            elif op=='R':emit('DeepSeek · '+data.decode())
+            elif op=='R':
+                if (frames or draw) and not confirmed:raise IOError('未确认新画面，绘图未完成')
+                emit('DeepSeek · '+data.decode())
+                if not speak or voice.stop.is_set():break
+                speech=True
+                set_phase('准备朗读…')
+                b.s.timeout=3
+                b.cancel_sent=False
+                b.send('Z')
+            elif op=='v':
+                if on_voice:on_voice(data.decode())
             elif op=='V':emit('你说  ·  '+data.decode())
             elif op=='A':
+                if voice.stop.is_set():continue
                 if not speaker:
+                    set_phase('朗读中…')
                     speaker=voice.Speaker(OUT/(stamp+'.wav'),emit,mute)
-                    emit('收到 设备音频流')
+                    emit('收到设备音频流')
                 speaker.feed(data)
             elif op=='P':
                 art.extend(data)
@@ -199,9 +266,10 @@ def run(port,key,q,path,draw,speak,emit,mic=False,mute=False,reset=False,screen=
             else:raise IOError('未知数据类型')
         if restore:emit('已同步板端会话')
         if art:raise IOError('BMP 传输未完成')
-        if speaker:emit('接收完成 '+str(speaker.path))
+        if speech and voice.stop.is_set():emit('已停止朗读')
+        elif speaker:emit('接收完成 '+str(speaker.path))
     finally:
-        b.s.close()
+        if b:b.s.close()
         if source is not None:source.close()
         if speaker:speaker.close()
 
@@ -230,33 +298,51 @@ def gui():
     bar=row()
     port=tk.StringVar(value='COM4')
     ttk.Combobox(bar,textvariable=port,values=[p.device for p in comports()],width=10).pack(side='left',padx=(0,10))
-    test=button(bar,'检测连接',lambda:submit('test'))
+    test=button(bar,'设备状态',lambda:submit('test'))
     sync=button(bar,'恢复记录',lambda:submit('restore'),ink)
     button(bar,'打开输出目录',lambda:os.startfile(OUT))
     def settings():
         win=tk.Toplevel(root)
         win.title('连接设置')
         fields=[]
-        for i,(label,value) in enumerate(zip(['WiFi 名称','WiFi 密码','DeepSeek API Key'],vault.load())):
+        for i,label in enumerate(['WiFi 名称','WiFi 密码','DeepSeek API Key']):
             tk.Label(win,text=label).grid(row=i,column=0,padx=10,pady=10)
             e=tk.Entry(win,width=42,show='*' if i else '')
-            e.insert(0,value)
             e.grid(row=i,column=1,padx=10)
             fields.append(e)
         def save():
-            vault.save([e.get() for e in fields])
+            if str(send['state'])=='disabled':return
+            submit('config',config=[e.get() for e in fields])
             win.destroy()
-        tk.Button(win,text='加密保存到本机',command=save).grid(row=3,column=1,pady=10)
+        tk.Label(win,text='仅首次或更换配置时填写。设备 Flash 未加密。').grid(row=3,columnspan=2)
+        tk.Button(win,text='写入 ESP32',command=save).grid(row=4,column=1,pady=10)
     button(bar,'连接设置',settings)
     speak=tk.BooleanVar(value=True)
     tk.Checkbutton(bar,text='朗读回答',variable=speak,bg=bg,fg=ink).pack(side='right')
+    voices={'海星 · 女声':'stella','暗潮 · 男声':'tide'}
+    voicebox=ttk.Combobox(bar,values=list(voices),state='readonly',width=12)
+    voicebox.pack(side='right',padx=4)
+    voicebox.bind('<<ComboboxSelected>>',lambda e:submit('voice',voice_id=voices[voicebox.get()]))
+    def update_voice(v):
+        voicebox.set(next((k for k,val in voices.items() if val==v),v))
     devices=row()
     tk.Label(devices,text='录音设备',bg=bg,fg=ink).pack(side='left')
     names=voice.inputs()
     selected=tk.StringVar(value=next((n for n in names if 'AirPods' in n),'系统默认输入'))
     sourcebox=ttk.Combobox(devices,state='readonly',textvariable=selected,values=list(names),width=36)
     sourcebox.pack(side='left',padx=10)
-    tk.Label(devices,text='16 kHz 单声道  ·  停顿 0.78 秒自动发送  ·  最长 15 秒',bg=bg,fg=accent).pack(side='left')
+    auto=tk.BooleanVar(value=True)
+    autocheck=tk.Checkbutton(devices,text='停顿后发送',variable=auto,bg=bg,fg=ink)
+    autocheck.pack(side='left')
+    pausebox=ttk.Combobox(devices,state='readonly',values=['1.2 秒','1.8 秒','2.7 秒'],width=7)
+    pausebox.current(1)
+    pausebox.pack(side='left',padx=4)
+    continuous=tk.BooleanVar(value=False)
+    def continuous_changed():
+        if continuous.get():auto.set(True)
+    tk.Checkbutton(devices,text='连续对话',variable=continuous,command=continuous_changed,bg=bg,fg=ink).pack(side='left')
+    autocheck.config(command=lambda:None if auto.get() else continuous.set(False))
+    tk.Label(devices,text='最长约 120 秒',bg=bg,fg=accent).pack(side='left')
     area=tk.Frame(root,bg='white')
     area.pack(fill='both',expand=True,padx=22,pady=10)
     log=ScrolledText(area,wrap='word',width=40,height=8,relief='flat',padx=14,pady=14,fg=ink,spacing3=6)
@@ -325,7 +411,7 @@ def gui():
                 picture[0]=ImageOps.exif_transpose(src).copy()
                 last_picture[0]=p if isinstance(p,Path) else None
                 redraw()
-    show('设备自动保存最近 32 轮文字，继续对话时使用最近 6 轮。\n输入问题后按 Enter 发送，Shift + Enter 换行。\n附图后可直接发送。输入「给我画一张 8×8 像素画」即可出图。\n点击麦克风开始说话，C3 检测停顿后上传录音。图片与录音会发往 DeepSeek。')
+    show('设备自动保存最近 32 轮文字，继续对话时使用最近 6 轮。\n输入问题后按 Enter 发送，Shift + Enter 换行。\n附图后可直接发送。输入「给我画一张 8×8 像素画」即可出图。\n点「开始录音」，说完停顿后自动发送。勾选「连续对话」会在回答后再次录音，取消勾选可退出。图片与录音会发往 DeepSeek。')
     path=tk.StringVar()
     attach=row()
     attachment=[b'']
@@ -356,13 +442,46 @@ def gui():
     actions=row()
     send=button(actions,'发送 / 看图',lambda:submit('ask'),accent)
     draw=button(actions,'绘图',lambda:submit('draw'),ink)
-    micbtn=button(actions,'麦克风',lambda:submit('mic'))
-    button(actions,'结束录音',voice.endmic.set)
-    button(actions,'停止朗读',voice.stop.set)
+    current=[None]
+    def recording_state(rec):
+        if current[0] is not rec:return
+        if rec.done.is_set() or rec.stop_requested.is_set():
+            micbtn.config(text='已停止',state='disabled',bg='white',fg=ink)
+            status.set('已停止 · 正在处理…')
+            return
+        status.set('正在录音' if rec.ready.is_set() else '麦克风启动中…')
+        root.after(30,recording_state,rec)
+    def toggle():
+        rec=current[0]
+        if rec is None:submit('mic')
+        else:
+            continuous.set(False)
+            rec.stop()
+            recording_state(rec)
+    micbtn=button(actions,'开始录音',toggle)
+    micbtn.config(width=10)
+    # 按下即开始采集，避免等待鼠标释放，也保留键盘触发。
+    micbtn.bind('<ButtonPress-1>',lambda e:(micbtn.invoke(),'break')[1])
+    micbtn.bind('<ButtonRelease-1>',lambda e:'break')
+    def stop_reading():
+        continuous.set(False)
+        voice.stop.set()
+        stopbtn.config(state='disabled')
+        status.set('已停止朗读 · 正在收尾')
+    stopbtn=button(actions,'停止朗读',stop_reading)
+    stopbtn.config(state='disabled')
     status=tk.StringVar(value='就绪')
     tk.Label(actions,textvariable=status,bg=bg,fg=accent).pack(side='right')
     def busy(flag):
         for btn in (send,draw,test,micbtn,cam,pick,remove,sync,applybtn):btn.config(state='disabled' if flag else 'normal')
+        if not flag:
+            stopbtn.config(state='disabled')
+            current[0]=None
+            micbtn.config(text='开始录音',bg='white',fg=ink)
+        pausebox.config(state='disabled' if flag else 'readonly')
+        sourcebox.config(state='disabled' if flag else 'readonly')
+        autocheck.config(state='disabled' if flag else 'normal')
+        voicebox.config(state='disabled' if flag else 'readonly')
         status.set('处理中…' if flag else '就绪')
     latest=[]
     def received(w,h,code):
@@ -397,7 +516,7 @@ def gui():
         button(opts,'在设备上运行',execute,accent)
         button(opts,'重放板端上次绘图',lambda:submit('replay'))
     button(bar,'Lua 脚本',editor)
-    def submit(kind,script=None,size=None):
+    def submit(kind,script=None,size=None,config=None,voice_id=None):
         if str(send['state'])=='disabled':return
         typed=kind in ('ask','draw')
         q=entry.get('1.0','end').strip() if typed else ''
@@ -407,31 +526,66 @@ def gui():
             show('绘图前请移除附件')
             return
         dims=size or tuple(screen_size)
-        key=vault.load()[2] if typed or kind=='mic' else ''
-        args=(port.get(),key,q,p,kind=='draw',speak.get())
+        args=(port.get(),q,p,kind=='draw',speak.get())
         if typed:
             entry.delete('1.0','end')
             show('\n你  ·  '+(q or '请用中文描述图片。'))
         if p:
             attachment[0]=b''
             path.set('')
-        voice.input_id=names[selected.get()]
         voice.stop.clear()
-        voice.endmic.clear()
+        automatic=auto.get()
+        pause=(1.2,1.8,2.7)[pausebox.current()]
+        again=kind=='mic' and automatic and continuous.get()
+        rec=voice.Recorder(names[selected.get()]) if kind=='mic' else None
         busy(True)
-        def emit(*a):root.after(0,show,*a)
+        if rec is not None:
+            current[0]=rec
+            micbtn.config(state='normal',text='结束并发送',bg='#b12e36',fg='white')
+            recording_state(rec)
+        def update_phase(text):
+            if str(send['state'])!='disabled':return
+            current[0]=None
+            micbtn.config(text='开始录音',state='disabled',bg='white',fg=ink)
+            if not voice.stop.is_set():
+                status.set(text)
+                if text in ('准备朗读…','合成语音…','朗读中…'):stopbtn.config(state='normal')
+        def emit(*a):
+            if len(a)<2:return root.after(0,show,*a)
+            # 确认主线程完成绘制，避免提前向板端回复成功。
+            ready=threading.Event()
+            def display_frame():
+                show(*a)
+                stage.update_idletasks()
+                ready.set()
+            root.after(0,display_frame)
+            if not ready.wait(1.8):raise IOError('屏幕显示超时')
+        def finish(ok):
+            busy(False)
+            if ok and again and continuous.get() and not voice.stop.is_set():
+                status.set('连续对话 · 即将录音')
+                def resume():
+                    if continuous.get() and auto.get() and str(send['state'])!='disabled' and not attachment[0]:
+                        submit('mic')
+                    elif str(send['state'])!='disabled':status.set('就绪')
+                root.after(450,resume)
         def work():
+            ok=False
             try:
                 history=[]
                 def receive_script(*data):root.after(0,received,*data)
-                run(*args,history.append if kind=='restore' else emit,mic=kind=='mic',screen=dims,
-                    restore=kind=='restore',script=script,replay=kind=='replay',on_script=receive_script)
+                run(*args,history.append if kind=='restore' else emit,mic=rec,automatic=automatic,pause=pause,screen=dims,
+                    restore=kind=='restore',script=script,replay=kind=='replay',on_script=receive_script,config=config,voice_id=voice_id,
+                    on_voice=lambda v:root.after(0,update_voice,v),on_phase=lambda t:root.after(0,update_phase,t))
                 if kind=='restore' and len(history)>1:
                     emit(None)
                     emit('\n'.join(history))
                 elif history:emit(history[0])
+                ok=True
             except Exception as exc:emit('请求失败  ·  '+str(exc))
-            finally:root.after(0,busy,False)
+            finally:
+                if rec is not None:rec.stop()
+                root.after(0,finish,ok)
         threading.Thread(target=work,daemon=True).start()
     entry.bind('<Return>',lambda e:None if e.state&1 else (submit('ask'),'break')[1])
     entry.focus_set()

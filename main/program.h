@@ -2,6 +2,13 @@
 // HTTP 响应已被解析后，其缓冲区可以复用为绘图命令表。
 static bool run_program(const program_t *p,bool save,char *report,size_t cap){
     if(!lua_display(p->code,p->w,p->h,resp,sizeof resp,push,report,cap))return false;
+    // 显示端确认完整 BMP 已被接收并绘制，才保存脚本、报告成功。
+    push('K',p,4);
+    int ack=receive();
+    if(ack!=(('K'<<16)|4)||memcmp(buf,p,4)){
+        snprintf(report,cap,"Display did not acknowledge frame");
+        return false;
+    }
     if(save&&(nvs_set_blob(db,"last_lua",p,sizeof(*p))!=ESP_OK||nvs_commit(db)!=ESP_OK))
         msg('M',"SAVE_ERROR");
     send_program(p);
@@ -31,6 +38,7 @@ static void offline_program(bool replay,int n){
         }
     }
     if(ok)ok=run_program(p,!replay,report,sizeof report);
+    if(ok&&!replay){nvs_erase_key(db,"ai_art");nvs_commit(db);}
     if(!ok)msg('!',report);
     else push('E',NULL,0);
     free(p);
