@@ -1,0 +1,5 @@
+#pragma once
+#define LUA_TOOL "{\"type\":\"function\",\"function\":{\"name\":\"run_lua\",\"description\":\"在板端绘图或动画。全局 width,height。仅可用 Lua 语法、math、ipairs、rgb(r,g,b)，clear(c), pixel(x,y,c), line(x1,y1,x2,y2,c), rect(x,y,w,h,c)实心, circle(cx,cy,r,c)空心, fill_circle(cx,cy,r,c)实心, show(ms)提交一帧。左上(0,0)，颜色0xRRGGBB。每帧从黑底开始，静图自动提交。最多1500图元，24帧，帧间隔0至1000毫秒。用循环和函数，避免逐像素填满大屏，无其他库。\",\"parameters\":{\"type\":\"object\",\"properties\":{\"width\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1024},\"height\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1024},\"code\":{\"type\":\"string\",\"description\":\"完整的 Lua 5.4 源码，不加 Markdown。最多4096字节。\"}},\"required\":[\"width\",\"height\",\"code\"],\"additionalProperties\":false}}}"
+#define STATUS_TOOL "{\"type\":\"function\",\"function\":{\"name\":\"get_device_status\",\"description\":\"读取这台ESP32-C3此刻的WiFi信号强度、可用堆内存、开机秒数。没有温度或天气传感器。\",\"parameters\":{\"type\":\"object\",\"properties\":{},\"required\":[],\"additionalProperties\":false}}}"
+#define ART_TOOLS "[" LUA_TOOL "]"
+#define TOOLS "[" LUA_TOOL "," STATUS_TOOL "]"
