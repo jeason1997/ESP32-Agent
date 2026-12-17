@@ -10,5 +10,6 @@ typedef struct {
     bool diagnostic;
 } io_control;
 bool run_io(const char *code,char *out,size_t cap,io_control *control);
+bool check_io(const char *code,char *out,size_t cap);
 bool init_io(void);
 int stop_waves(void);

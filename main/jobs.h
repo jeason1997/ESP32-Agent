@@ -15,7 +15,8 @@ typedef struct {
     bool ok,test_job;
     io_control ctl;
     int64_t start;
-    uint32_t turn,step;
+    uint32_t turn,step,token;
+    char title[73];
     SemaphoreHandle_t done;
 } lua_job;
 // TLS 长连接可能占据最后一段连续堆，在任务需要内存时主动归还。
@@ -89,7 +90,27 @@ static void reap_jobs(void){
         free_job(j);
     }
 }
-static void job_status(char *out,size_t cap){
+// 任务名只由调度线程读写。手动命名按源码校验值缓存，限制 NVS 占用。
+typedef struct {uint32_t crc;char title[73];} job_label;
+static bool job_name(lua_job *j,const char *name,bool save){
+    job_label item={.crc=esp_crc32_le(0,(const uint8_t*)j->code,strlen(j->code))};
+    char key[12];
+    snprintf(key,sizeof key,"label%u",(unsigned)(item.crc%32));
+    if(!name||!*name){
+        size_t len=sizeof item;
+        uint32_t crc=item.crc;
+        if(nvs_get_blob(db,key,&item,&len)==ESP_OK&&len==sizeof item&&item.crc==crc)
+            memcpy(j->title,item.title,sizeof j->title);
+        else snprintf(j->title,sizeof j->title,"外设任务 #%u",(unsigned)j->ctl.id);
+        return true;
+    }
+    for(const unsigned char *p=(const unsigned char*)name;*p;p++)if(*p<32)return false;
+    clip(item.title,sizeof item.title,name);
+    if(save&&(nvs_set_blob(db,key,&item,sizeof item)!=ESP_OK||nvs_commit(db)!=ESP_OK))return false;
+    memcpy(j->title,item.title,sizeof j->title);
+    return true;
+}
+static void job_status(char *out,size_t cap,bool rows){
     reap_jobs();
     size_t pos=0;
     for(int i=0;i<JOB_COUNT&&pos<cap;i++)if(tasks[i]&&tasks[i]->test_job==testing){
@@ -104,10 +125,17 @@ static void job_status(char *out,size_t cap){
             atomic_load(&j->ctl.paused)?"暂停中":"运行中";
         unsigned lua=atomic_load(&j->ctl.lua_bytes);
         unsigned total=IO_STACK_BYTES+sizeof(*j)+strlen(j->code)+1+j->cap+lua;
-        pos+=snprintf(out+pos,cap-pos,"#%u %s · %lld 秒 · GPIO %s · 代码 #%u.%u · RAM约%u B（含栈预留%u B、Lua堆%u B，堆峰值%u B）\n",
-            (unsigned)j->ctl.id,status,(esp_timer_get_time()-j->start)/1000000,
+        if(rows){
+            pos+=snprintf(out+pos,cap-pos,"%u\t%s\t%s\t%lld\t%s\t%u.%u\t%u\t%u\t%u\t%u\t%u\n",
+                (unsigned)j->ctl.id,j->title,status,(esp_timer_get_time()-j->start)/1000000,pins,
+                (unsigned)j->turn,(unsigned)j->step,total,IO_STACK_BYTES,lua,atomic_load(&j->ctl.lua_peak),(unsigned)j->token);
+            continue;
+        }
+        pos+=snprintf(out+pos,cap-pos,"#%u %s · %s · 已运行 %lld 秒 · GPIO %s · 代码 #%u.%u · RAM约%u B（含栈预留%u B、Lua堆%u B，堆峰值%u B）\n",
+            (unsigned)j->ctl.id,status,j->title,(esp_timer_get_time()-j->start)/1000000,
             *pins?pins:"-", (unsigned)j->turn,(unsigned)j->step,total,IO_STACK_BYTES,lua,atomic_load(&j->ctl.lua_peak));
     }
+    if(rows){snprintf(out+pos,cap-pos,"!%s",last_result[testing]);return;}
     if(pos<cap)snprintf(out+pos,cap-pos,"%s%s%s",pos?"":"无运行任务",*last_result[testing]?" 最近结果 ":"",last_result[testing]);
 }
 static int cancel_tasks(uint32_t id){
@@ -132,7 +160,7 @@ static int cancel_tasks(uint32_t id){
 }
 static bool manage_jobs(char op,uint32_t id,char *out,size_t cap){
     reap_jobs();
-    if(op=='l'){job_status(out,cap);return true;}
+    if(op=='l'){job_status(out,cap,false);return true;}
     if(op=='s'){
         int count=cancel_tasks(id);
         snprintf(out,cap,"已请求停止 %d 个任务",count);
@@ -147,7 +175,26 @@ static bool manage_jobs(char op,uint32_t id,char *out,size_t cap){
     }
     snprintf(out,cap,"任务不存在或指令无效");return false;
 }
-static bool io_job(const char *code,char *out,size_t cap){
+static lua_job *find_task(uint32_t token){
+    reap_jobs();
+    for(int i=0;i<JOB_COUNT;i++){
+        lua_job *j=tasks[i];
+        if(j&&j->test_job==testing&&j->token==token)return j;
+    }
+    return NULL;
+}
+static bool task_list(int n){
+    if(n){
+        if(n<=4||n>76||memchr(buf+4,0,n-4))return false;
+        uint32_t id;memcpy(&id,buf,4);
+        lua_job *j=NULL;
+        for(int i=0;i<JOB_COUNT;i++)if(tasks[i]&&tasks[i]->test_job==testing&&tasks[i]->ctl.id==id)j=tasks[i];
+        if(!j||!job_name(j,(char*)buf+4,true))return false;
+    }
+    job_status(resp,sizeof resp,true);
+    msg('t',resp);return true;
+}
+static bool io_job(const char *code,const char *name,bool manual,char *out,size_t cap){
     started_id=0;
     reap_jobs();
     int slot=0;
@@ -162,7 +209,8 @@ static bool io_job(const char *code,char *out,size_t cap){
     j->start=esp_timer_get_time();
     j->test_job=testing;
     j->turn=head+1;j->step=attempts+1;
-    j->ctl.id=++next_id;
+    j->ctl.id=++next_id;j->token=esp_random()|1u;
+    if(j->code&&!job_name(j,name,manual)){free_job(j);snprintf(out,cap,"任务名称无效或保存失败");return false;}
     atomic_init(&j->ctl.cancel,false);
     atomic_init(&j->ctl.paused,false);
     atomic_init(&j->ctl.parked,false);
@@ -181,6 +229,6 @@ static bool io_job(const char *code,char *out,size_t cap){
     }
     tasks[slot]=j;
     started_id=j->ctl.id;
-    snprintf(out,cap,"后台 Lua #%u 已启动",(unsigned)started_id);
+    snprintf(out,cap,"后台 Lua #%u 已启动 · %s",(unsigned)started_id,j->title);
     return true;
 }

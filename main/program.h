@@ -15,16 +15,32 @@ static bool run_program(const program_t *p,bool save,char *report,size_t cap){
     msg('M',report);
     return true;
 }
-static void offline_program(bool replay,int n,const script_ref *ref){
+// 网页和模型共用同一替换流程，生成期间原任务继续运行。
+static bool prepare_replace(uint32_t token,const char *code,char *title,char *out,size_t cap){
+    lua_job *old=find_task(token);
+    if(!old){snprintf(out,cap,"任务已变化，请刷新");return false;}
+    if(!check_io(code,out,cap))return false;
+    if(!*title)strcpy(title,old->title);
+    if(!cancel_tasks(old->ctl.id)||find_task(token)){
+        snprintf(out,cap,"原任务尚未退出或已结束，请刷新");return false;
+    }
+    return true;
+}
+static void offline_program(bool replay,int n,const script_ref *ref,uint32_t replace){
     program_t *p=calloc(1,sizeof(*p));
     if(!p){msg('!',"RAM");return;}
     bool ok=false;
+    char title[73]={0};
     char report[192]="No saved script";
     if(replay)ok=load_program(p);
     else{
         snprintf(report,sizeof report,"Invalid Lua packet");
         uint16_t dims[3]={0};
-        if(n==6)memcpy(dims,buf+(ref?sizeof(*ref):0),6);
+        if(n>=6&&n<=78){
+            const uint8_t *data=buf+(ref?sizeof(*ref):0);
+            memcpy(dims,data,6);
+            if(n>6)memcpy(title,data+6,n-6);
+        }
         p->w=dims[0];p->h=dims[1];
         int len=dims[2],pos=0;
         bool io=ref?!ref->w:(!p->w&&!p->h);
@@ -38,9 +54,10 @@ static void offline_program(bool replay,int n,const script_ref *ref){
             ok=pos==len;
         }
     }
+    if(ok&&replace)ok=!p->w&&!p->h&&prepare_replace(replace,p->code,title,report,sizeof report);
     if(ok){
         bool io=!p->w;
-        ok=io?io_job(p->code,resp,sizeof resp):run_program(p,!replay,report,sizeof report);
+        ok=io?io_job(p->code,title,true,resp,sizeof resp):run_program(p,!replay,report,sizeof report);
         if(io)snprintf(report,sizeof report,"%.180s",resp);
         if(ok&&!io&&!replay){nvs_erase_key(db,"ai_art");nvs_commit(db);}
         archive_step(p->code,p->w,p->h,ok);

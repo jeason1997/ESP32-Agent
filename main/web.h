@@ -34,7 +34,8 @@ static bool ready(int s){
 static bool transmit(int s,const void *v,int n){
     const uint8_t *p=v;
     while(n>0){
-        int k=send(s,p,n,0);
+        // 缩短弱信号下单次重传的数据段，避免整页和历史记录同时堵塞。
+        int k=send(s,p,n>720?720:n,0);
         if(k<=0)return false;
         p+=k;n-=k;
     }
@@ -120,6 +121,8 @@ static void serve_page(void){
     if(s<0)return;
     struct timeval tv={1,0};
     fcntl(s,F_SETFL,0);
+    int low_latency=1;
+    setsockopt(s,IPPROTO_TCP,TCP_NODELAY,&low_latency,sizeof low_latency);
     setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv);
     tv.tv_sec=8;
     setsockopt(s,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv);

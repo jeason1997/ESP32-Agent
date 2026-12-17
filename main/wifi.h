@@ -16,12 +16,16 @@ static void wifi_start(void){
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
     esp_wifi_set_mode(WIFI_MODE_STA);
     esp_wifi_start();
+    esp_wifi_set_bandwidth(WIFI_IF_STA,WIFI_BW_HT20);
     esp_wifi_set_ps(WIFI_PS_NONE);
 }
 static char join_ap(unsigned char *data,int n){
     if(n<2||!data[0]||data[0]>32||n-1-data[0]>63||n<=data[0])return '!';
     wifi_start();
     wifi_config_t cfg={0};
+    // 同名热点较多时比较所有信道，避免锁在先扫描到的弱信号上。
+    cfg.sta.scan_method=WIFI_ALL_CHANNEL_SCAN;
+    cfg.sta.sort_method=WIFI_CONNECT_AP_BY_SIGNAL;
     memcpy(cfg.sta.ssid,data+1,data[0]);
     memcpy(cfg.sta.password,data+1+data[0],n-1-data[0]);
     wifi_config_t old={0};

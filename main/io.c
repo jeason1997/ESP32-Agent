@@ -480,6 +480,17 @@ int stop_waves(void){
     xSemaphoreGive(driver_lock);
     return count;
 }
+// 只编译新代码，语法错误时保留原任务。
+bool check_io(const char *code,char *out,size_t cap){
+    io_control control={0};
+    session_t s={.control=&control};
+    lua_State *L=lua_newstate(alloc_io,&s);
+    if(!L){snprintf(out,cap,"Lua RAM");return false;}
+    int rc=luaL_loadbufferx(L,code,strlen(code),"=io","t");
+    if(rc)snprintf(out,cap,"%.150s",lua_type(L,-1)==LUA_TSTRING?lua_tostring(L,-1):"Lua RAM");
+    lua_close(L);
+    return !rc;
+}
 bool run_io(const char *code,char *out,size_t cap,io_control *control){
     if(!driver_lock){snprintf(out,cap,"driver RAM");return false;}
     session_t s={.control=control};

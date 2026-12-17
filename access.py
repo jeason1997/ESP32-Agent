@@ -1,6 +1,7 @@
-"""通过 USB 读取设备入口。可选的回环隧道仅转发 TCP 字节。"""
+"""通过 USB 读取设备入口。本机入口提供静态页面并转发 WebSocket。"""
 import argparse, socket, socketserver, select, struct, time, webbrowser, zlib
 import serial
+from pathlib import Path
 
 
 def access(port, portal=False):
@@ -38,6 +39,18 @@ class Relay(socketserver.BaseRequestHandler):
             return
 
     def forward(self):
+        # 本机入口只加载静态界面，WebSocket 仍直通板端。
+        if self.request.recv(16,socket.MSG_PEEK).startswith(b"GET / HTTP/"):
+            self.request.settimeout(5)
+            headers=bytearray()
+            while b"\r\n\r\n" not in headers:
+                data=self.request.recv(2048)
+                if not data or len(headers)>16384:return
+                headers.extend(data)
+            if b"\r\nhost: 127.0.0.1:8765\r\n" not in headers.lower():return
+            body=Path(__file__).with_name("web").joinpath("index.html").read_bytes()
+            self.request.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\nContent-Length: "+str(len(body)).encode()+b"\r\n\r\n"+body)
+            return
         with socket.create_connection((self.server.device,80),timeout=5) as dest:
             dest.settimeout(30)
             pair=[self.request,dest]
@@ -55,6 +68,7 @@ def main():
     p.add_argument('--port',default='COM4')
     p.add_argument('--portal',action='store_true')
     p.add_argument('--open',action='store_true')
+    p.add_argument('--relay',action='store_true')
     args=p.parse_args()
     name,key,ip=access(args.port,args.portal)
     print('配网热点',name,'  热点密码 / 设备码',key)
@@ -70,12 +84,12 @@ def main():
         print('尚未获得地址。完成配网后重新打开即可。')
         return
     print('同一局域网可直接打开 http://'+ip+'/')
-    if args.open:
+    if args.open or args.relay:
         with socketserver.ThreadingTCPServer(('127.0.0.1',8765),Relay) as srv:
             srv.daemon_threads=True
             srv.device=ip
             print('使用摄像头或麦克风时请保持此窗口运行。')
-            webbrowser.open('http://127.0.0.1:8765/#'+key)
+            if args.open:webbrowser.open('http://127.0.0.1:8765/#'+key)
             srv.serve_forever()
 
 

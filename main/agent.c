@@ -80,6 +80,7 @@ static bool stop_speech(void){
 #include "audio.h"
 #include "history.h"
 #include "device.h"
+#include "models.h"
 #include "speech.h"
 static bool write_http(esp_http_client_handle_t c,const char *s){
     int left=strlen(s);
@@ -90,19 +91,48 @@ static bool write_http(esp_http_client_handle_t c,const char *s){
     }
     return true;
 }
+static bool upload_body(esp_http_client_handle_t c,const char *a,int photo,const char *tail){
+    if(!write_http(c,a))return false;
+    if(photo==-1&&!send_recording(c))return false;
+    int batch=0;
+    while(photo>0){
+        push('I',NULL,0);
+        int f=receive(),n=f&65535;
+        if((f>>16)!='I'||n!=(photo>768?768:photo))return false;
+        size_t len;
+        if(mbedtls_base64_encode((unsigned char*)encoded,sizeof encoded,&len,buf,n))return false;
+        encoded[len]=0;
+        memcpy(resp+batch,encoded,len);
+        batch+=len;photo-=n;
+        if(batch==4096||!photo){
+            resp[batch]=0;
+            if(!write_http(c,resp))return false;
+            batch=0;
+        }
+    }
+    if(!write_http(c,tail))return false;
+    return true;
+}
 static esp_http_client_handle_t session;
 static int64_t last_http;
 static bool request(bool audio,const char *a,int photo,const char *tail){
     int64_t started=esp_timer_get_time();
     bool asr=photo==-1;
+    bool custom=!asr&&!audio&&selected>=2;
+    // 切换服务时销毁连接，防止复用不同主机的认证和 TLS 会话。
+    static char previous[sizeof endpoint];
+    const char *origin=custom?endpoint:"";
+    if(session&&strcmp(previous,origin)){esp_http_client_cleanup(session);session=NULL;}
+    strcpy(previous,origin);
     esp_http_client_config_t conf={
-        .url=asr?"https://api.deepseek.com/v1/tools/asr":audio?"https://api.deepseek.com/v1/tools/tts":"https://api.deepseek.com/chat/completions",
+        .url=custom?endpoint:asr?"https://api.deepseek.com/v1/tools/asr":audio?"https://api.deepseek.com/v1/tools/tts":"https://api.deepseek.com/chat/completions",
         .method=HTTP_METHOD_POST,.crt_bundle_attach=esp_crt_bundle_attach,
         .timeout_ms=audio?6000:60000,.buffer_size=2048,.buffer_size_tx=1024,
         .disable_auto_redirect=true,.save_client_session=true,.keep_alive_enable=true
     };
     esp_http_client_handle_t c=session;
-    bool cold=!c||!last_http||started-last_http>30000000;
+    // 局域网 HTTP 服务可能几秒后关闭空闲连接，每次重连以免向失效套接字写入。
+    bool cold=!c||!last_http||started-last_http>30000000||(custom&&!strncmp(endpoint,"http:",5));
     if(c){
         if(cold)esp_http_client_close(c);
         esp_http_client_set_timeout_ms(c,conf.timeout_ms);
@@ -110,13 +140,14 @@ static bool request(bool audio,const char *a,int photo,const char *tail){
         esp_http_client_set_method(c,HTTP_METHOD_POST);
     }else c=esp_http_client_init(&conf);
     if(!c){msg('!',"HTTP init");return false;}
-    esp_http_client_set_header(c,"Authorization",auth);
+    if(custom)snprintf(encoded,sizeof encoded,"Bearer %s",model.token);
+    if(!custom||model.token[0])esp_http_client_set_header(c,"Authorization",custom?encoded:auth);
     esp_http_client_set_header(c,"Content-Type",asr?"multipart/form-data; boundary=c3mic29":"application/json");
     const char *err="TLS / WiFi";
     char detail[100];
     int used=0;
     audio_state sound={0};
-    if(cold)msg('M',"TLS");
+    if(cold)msg('M',custom&&!strncmp(endpoint,"http:",5)?"连接本地模型":"TLS");
     esp_err_t rc=esp_http_client_open(c,strlen(a)+strlen(tail)+(asr?recorded:4*((photo+2)/3)));
     if(audio&&stop_speech())goto done;
     if(rc!=ESP_OK&&!cold){
@@ -133,34 +164,17 @@ static bool request(bool audio,const char *a,int photo,const char *tail){
     esp_wifi_sta_get_ap_info(&ap);
     metric(cold?"connect":"reuse",started,ap.rssi);
     err="HTTP upload";
-    if(!write_http(c,a))goto done;
-    if(asr&&!send_recording(c))goto done;
-    int batch=0;
-    while(photo>0){
-        push('I',NULL,0);
-        int f=receive(),n=f&65535;
-        if((f>>16)!='I'||n!=(photo>768?768:photo)){err="JPEG USB";goto done;}
-        size_t len;
-        if(mbedtls_base64_encode((unsigned char*)encoded,sizeof encoded,&len,buf,n))goto done;
-        encoded[len]=0;
-        memcpy(resp+batch,encoded,len);
-        batch+=len;photo-=n;
-        if(batch==4096||!photo){
-            resp[batch]=0;
-            if(!write_http(c,resp))goto done;
-            batch=0;
-        }
-    }
-    if(!write_http(c,tail))goto done;
+    if(!upload_body(c,a,photo,tail))goto done;
     msg('M',"HTTP");
     esp_http_client_fetch_headers(c);
     int status=esp_http_client_get_status_code(c);
     if(status!=200){
-        snprintf(detail,sizeof detail,"%s HTTP %d",asr?"ASR":audio?"TTS":"Flash",status);
+        snprintf(detail,sizeof detail,"%.75s HTTP %d",asr?"ASR":audio?"TTS":model.id,status);
         err=detail;goto done;
     }
     msg('M',"DATA");
-    while(!esp_http_client_is_complete_data_received(c)){
+    // 响应头可能和整段正文一起到达。即使网络已收完，也要读出 HTTP 客户端缓存。
+    while(!used||!esp_http_client_is_complete_data_received(c)){
         if(audio&&stop_speech())goto done;
         int64_t start=esp_timer_get_time();
         int n=esp_http_client_read(c,(char*)buf,2048);
@@ -175,7 +189,7 @@ static bool request(bool audio,const char *a,int photo,const char *tail){
             if(!feed_audio(&sound,n)){err="audio cache";goto done;}
         }
         else{
-            if(used+n>=sizeof resp){err="Flash response too long";goto done;}
+            if(used+n>=sizeof resp){err="Model response too long";goto done;}
             memcpy(resp+used,buf,n);
         }
         used+=n;
@@ -230,7 +244,7 @@ void app_main(void){
 
     scripts=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,0x41,"scripts");
     init_io();
-    if(storage)start_device();
+    if(storage){start_device();init_model();}
     if(settings)portal_start();
     for(;;){
         if(web_active)last_io=esp_timer_get_time();
@@ -246,7 +260,7 @@ void app_main(void){
                 continue;
             }
             if(op=='i'&&authorized&&from_ap){msg('i',result_ip);continue;}
-            if(!authorized||(testing&&op!='H'&&op!='C')||!strchr("HGWOVQDfJjLebzZYXxC",op)||(op=='H'&&n)||(op=='C'&&!from_ap)){
+            if(!authorized||(testing&&op!='H'&&op!='C')||!strchr("HutdGWOVQDfJjLebzZYXxC",op)||(op=='H'&&n)||(op=='C'&&!from_ap)){
                 msg('!',"需要设备授权");continue;
             }
         }else if(op=='h'||op=='g'){
@@ -282,6 +296,18 @@ void app_main(void){
         begin_steps();
         started_id=0;
         reap_jobs();
+        if(op=='u'&&n>=4){
+            uint32_t token;memcpy(&token,buf,4);
+            lua_job *j=find_task(token);
+            if(!j)msg('!',"任务已结束，请刷新");
+            else if(n==4)msg('u',j->code);
+            else{memmove(buf,buf+4,n-4);offline_program(false,n-4,NULL,token);}
+            continue;
+        }
+        if(op=='t'){
+            if(!task_list(n))msg('!',"任务已结束或名称保存失败");
+            continue;
+        }
         if(op=='b'&&(n==0||n==5)){
             uint32_t id=0;
             if(n)memcpy(&id,buf+1,4);
@@ -291,9 +317,9 @@ void app_main(void){
         if(op=='j'||op=='e'){
             script_ref ref;
             bool edit=op=='e';
-            if(!read_step(&ref,edit?n-6:n)){msg('!',"代码已过期、设备不匹配或存档损坏");continue;}
+            if((edit&&n<(int)sizeof ref+6)||!read_step(&ref,edit?(int)sizeof ref:n)){msg('!',"代码已过期、设备不匹配或存档损坏");continue;}
             if(!edit)push('j',resp,ref.len);
-            else offline_program(false,6,&ref);
+            else offline_program(false,n-sizeof ref,&ref,0);
             continue;
         }
         if(op=='z'&&!n){
@@ -315,7 +341,7 @@ void app_main(void){
             if(n)memcpy(&cursor,buf,4);
             restore(n==4,cursor);continue;
         }
-        if(op=='L'||op=='Y'){offline_program(op=='Y',n,NULL);continue;}
+        if(op=='L'||op=='Y'){offline_program(op=='Y',n,NULL,0);continue;}
         if(op=='N'){if(reset_dialog())msg('N',"OK");else msg('!',"clear failed");continue;}
         if(op=='G'){
             uint16_t dims[2];
@@ -334,6 +360,9 @@ void app_main(void){
             char status[384];
             describe_device(status,sizeof status);
             msg('O',status);
+        }else if(op=='d'){
+            if(!model_command(n))msg('!',"请检查模型 ID、接口地址或密钥。HTTP 仅允许本地私网 IP");
+            memset(buf,0,sizeof buf);memset(resp,0,sizeof(model_profile));
         }else if(op=='V'){
             if(n&&(!set_voice((char*)buf))){msg('!',"无效音色");continue;}
             msg('V',voice_id());
