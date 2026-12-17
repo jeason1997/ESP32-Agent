@@ -1,17 +1,7 @@
-import queue,threading,wave,time
+"""串口回归测试用的音频输入输出。"""
+import queue, threading, wave
 import pyaudiowpatch as pa
 stop=threading.Event()
-
-def inputs():
-    dev=pa.PyAudio()
-    try:
-        names={'系统默认输入':None}
-        for i in range(dev.get_device_count()):
-            d=dev.get_device_info_by_index(i)
-            if not d['maxInputChannels'] or d['hostApi']!=0 or i==0:continue
-            names[f"{i} · {d['name']}"]=i
-        return names
-    finally:dev.terminate()
 
 class Recorder:
     """模拟麦克风 FIFO。先采集后等 USB 取帧，结束时保留尚未发送的帧。"""

@@ -5,7 +5,7 @@
 #include "webrtc/common_audio/vad/include/webrtc_vad.h"
 #include "ogg/ogg.h"
 
-// USB 麦克风每次交付 30 ms，板端合成 60 ms 编码帧。留一帧给编码延迟。
+// 麦克风每次交付 30 ms，板端合成 60 ms 编码帧。留一帧给编码延迟。
 #define MIC_BLOCK 480
 #define MIC_FRAME 960
 #define MIC_LIMIT 3998
@@ -174,6 +174,7 @@ static bool capture(int mode){
     free(encoder);
     return ok;
 }
+#ifdef AGENT_DIAGNOSTICS
 // 仅隔离测试会话可回读本次测试音频，用于无网络的封装和性能测试。
 static void test_capture(int mode){
     if(capture(mode)){
@@ -187,3 +188,4 @@ static void test_capture(int mode){
     }else msg('!',"capture failed");
     clear_recording();
 }
+#endif

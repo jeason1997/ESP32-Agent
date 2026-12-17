@@ -45,15 +45,18 @@ typedef struct __attribute__((packed)){char magic[2];char op;uint16_t len;uint32
 #include <sys/time.h>
 static char auth[192],encoded[1025];
 static char resp[24576] __attribute__((aligned(8)));
+#include "web.h"
 static void push(char op,const void *data,int n){
+    if(web_active){web_push(op,data,n);return;}
     frame h={{'C','3'},op,n,esp_crc32_le(0,data,n)};
     send_all(&h,sizeof h);
     send_all(data,n);
 }
 static void msg(char op,const char *s){push(op,s,strlen(s));}
 static int receive(void){
+    if(web_active)return web_receive(buf);
     frame h;
-    if(!read_all(&h,1)||h.magic[0]!='C'||!read_all(h.magic+1,1)||h.magic[1]!='3')return 0;
+    if(usb_serial_jtag_read_bytes(&h,1,idle_poll?1:pdMS_TO_TICKS(2000))!=1||h.magic[0]!='C'||!read_all(h.magic+1,1)||h.magic[1]!='3')return 0;
     if(!read_all(&h.op,sizeof h-2)||h.len>2048||!read_all(buf,h.len))return 0;
     buf[h.len]=0;
     if(esp_crc32_le(0,buf,h.len)!=h.crc)return 0;
@@ -62,10 +65,11 @@ static int receive(void){
 #include <math.h>
 
 
-// 朗读期间串口只接收固定长度的停止帧，独立存放，不能覆盖音频缓冲。
+// Web 和串口分别读取停止帧，避免覆盖正在播放的音频缓冲。
 static bool stopped;
 static bool stop_speech(void){
     if(stopped)return true;
+    if(web_active)return stopped=web_stop('X');
     frame h;
     int n=usb_serial_jtag_read_bytes(&h,sizeof h,0);
     if(n>0&&(n==sizeof h||read_all((uint8_t*)&h+n,sizeof h-n))&&
@@ -197,8 +201,8 @@ static char *quote(const char *s){
     cJSON_Delete(obj);
     return q;
 }
+#include "jobs.h"
 #include "program.h"
-bool run_io(const char *code,char *out,size_t cap);
 #include "tools.h"
 static void listen_and_ask(char mode,int photo){
     if(session){esp_http_client_close(session);last_http=0;}
@@ -216,6 +220,7 @@ static void listen_and_ask(char mode,int photo){
     cJSON_Delete(root);
 }
 
+#include "portal.h"
 void app_main(void){
     usb_serial_jtag_driver_config_t cfg={.tx_buffer_size=256,.rx_buffer_size=4096};
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&cfg));
@@ -223,12 +228,40 @@ void app_main(void){
     esp_log_level_set("*",ESP_LOG_NONE);
     bool storage=nvs_flash_init_partition("dialog")==ESP_OK;
 
+    scripts=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,0x41,"scripts");
+    init_io();
     if(storage)start_device();
+    if(settings)portal_start();
     for(;;){
-        int f=receive(),n=f&65535;
+        if(web_active)last_io=esp_timer_get_time();
+        web_active=false;
+        int f=next_command(),n=f&65535;
         char op=f>>16;
-        if(!op)continue;
-        if(op=='X')continue;
+        if(!op){reap_jobs();continue;}
+        if(web_active){
+            if(op=='h'){
+                authorized=n==12&&!memcmp(buf,access_code,12);
+                memset(buf,0,sizeof buf);
+                msg(authorized?'h':'!',authorized?"OK":"设备码错误");
+                continue;
+            }
+            if(op=='i'&&authorized&&from_ap){msg('i',result_ip);continue;}
+            if(!authorized||(testing&&op!='H'&&op!='C')||!strchr("HGWOVQDfJjLebzZYXxC",op)||(op=='H'&&n)||(op=='C'&&!from_ap)){
+                msg('!',"需要设备授权");continue;
+            }
+        }else if(op=='h'||op=='g'){
+            if(op=='g'){
+                enable_portal();
+                for(int i=0;i<20&&!portal_ready();i++)vTaskDelay(pdMS_TO_TICKS(50));
+                if(!portal_ready()){msg('!',"热点或 DHCP 未启动");continue;}
+            }
+            online();
+            char info[112];
+            snprintf(info,sizeof info,"%s %s "IPSTR,ssid_ap,access_code,IP2STR(&local_ip));
+            msg(op,info);continue;
+        }
+        if(op=='X'||op=='x')continue;
+        atomic_store(&cancel_job,false);
         if(op=='Z'&&db&&pending_reply&&!n){
             stopped=false;
             if(authorize())speak_reply(pending_reply);
@@ -241,18 +274,48 @@ void app_main(void){
         free(pending_reply);pending_reply=NULL;
         if(op=='H'){
             memset(auth,0,sizeof auth);
-            if(storage&&open_dialog(n==4&&!memcmp(buf,"test",4)))msg('H',"C3-9");
+            if(storage&&open_dialog(n==4&&!memcmp(buf,"test",4)))msg('H',"C3-10");
             else msg('!',"dialog storage unavailable");
             continue;
         }
         if(!db){msg('!',"hello required");continue;}
+        begin_steps();
+        started_id=0;
+        reap_jobs();
+        if(op=='b'&&(n==0||n==5)){
+            uint32_t id=0;
+            if(n)memcpy(&id,buf+1,4);
+            bool ok=manage_jobs(n?buf[0]:'l',id,resp,sizeof resp);
+            msg(ok?'b':'!',resp);continue;
+        }
+        if(op=='j'||op=='e'){
+            script_ref ref;
+            bool edit=op=='e';
+            if(!read_step(&ref,edit?n-6:n)){msg('!',"代码已过期、设备不匹配或存档损坏");continue;}
+            if(!edit)push('j',resp,ref.len);
+            else offline_program(false,6,&ref);
+            continue;
+        }
+        if(op=='z'&&!n){
+            char status[80];
+            int jobs=cancel_tasks(0);
+            snprintf(status,sizeof status,"已请求停止 %d 个任务，停止 %d 路波形",jobs,stop_waves());
+            msg('z',status);continue;
+        }
+#ifdef AGENT_DIAGNOSTICS
+        // 诊断命令仅在 USB 测试会话内启用。
         if(op=='T'&&testing&&n){
-            bool ok=run_io((char*)buf,resp,sizeof resp);
+            bool ok=launch((char*)buf,0,0,NULL,resp,sizeof resp,false);
             msg(ok?'T':'!',resp);continue;
         }
         if(op=='B'&&testing&&n<=1){test_capture(n?buf[0]:2);continue;}
-        if(op=='J'){restore();continue;}
-        if(op=='L'||op=='Y'){offline_program(op=='Y',n);continue;}
+#endif
+        if(op=='J'&&(!n||n==4)){
+            uint32_t cursor=0;
+            if(n)memcpy(&cursor,buf,4);
+            restore(n==4,cursor);continue;
+        }
+        if(op=='L'||op=='Y'){offline_program(op=='Y',n,NULL);continue;}
         if(op=='N'){if(reset_dialog())msg('N',"OK");else msg('!',"clear failed");continue;}
         if(op=='G'){
             uint16_t dims[2];
@@ -262,7 +325,7 @@ void app_main(void){
             push('G',dims,4);continue;
         }
         if(op=='C'){
-            bool ok=provision(n);
+            bool ok=web_active?stage_config(n):provision(n);
             memset(buf,0,sizeof buf);
             if(ok)msg('C',"OK");else msg('!',"配置无效或存储失败");
         }else if(op=='W'&&!n){
@@ -274,6 +337,12 @@ void app_main(void){
         }else if(op=='V'){
             if(n&&(!set_voice((char*)buf))){msg('!',"无效音色");continue;}
             msg('V',voice_id());
+        }else if(op=='f'&&n>4){
+            uint32_t len;memcpy(&len,buf,4);
+            if(!len||len>16384||n>1027||memchr(buf+4,0,n-4))msg('!',"附件或问题长度无效");
+            else if(!authorize())msg('!',"请检查设备配置及校时状态");
+            else ask(op,len,(char*)buf+4);
+            memset(auth,0,sizeof auth);
         }else if((op=='Q'||op=='D')&&n>4){
             if(!authorize()){msg('!',"请检查设备配置及校时状态");continue;}
             uint32_t len;memcpy(&len,buf,4);

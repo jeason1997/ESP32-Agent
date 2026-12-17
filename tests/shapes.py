@@ -2,10 +2,7 @@
 from pathlib import Path
 import sys
 root=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(root))
 import simulator as app
-app.OUT=root/'logs'/'test'
-app.OUT.mkdir(parents=True,exist_ok=True)
 images=[]
 def received(msg,p=None):
     if p:
@@ -33,6 +30,15 @@ for xy,c in [((0,0),0xff0000),((0,9),0xff),((5,0),0xff00),((14,0),0xff0000),
              ((64,1),0),((90,10),0xff00),((118,10),0xffffff),((132,0),0xffffff),
              ((180,15),0xffffff),((200,0),0x808080)]:
     assert im.getpixel(xy)==tuple(c.to_bytes(3,'big')),xy
+# 不透明 ARGB 和只有两个点的描边路径。
+stroke=draw("""hgradient(0,0,240,240,0xff112233,0xff112233)
+path("M10 40 L90 40",0,0xff00ffcc,3)""")
+assert stroke.getpixel((50,40))==(0,255,204)
+assert stroke.getpixel((50,45))==(17,34,51)
+for invalid in ['path("M10 10 L40 50",0)','clip("M10 10 L40 50")','clear(0x80112233)']:
+    try:draw(invalid)
+    except IOError:pass
+    else:raise AssertionError(invalid)
 curve=draw("""path("M10 70 Q60 0 110 70 L110 100 L10 100Z",0xff0000,0xffffff,2,0x0000ff)
 path("M140 50 c0 -40 60 -40 60 0 l0 40 l-60 0z",0xffcc11)""")
 assert curve.getpixel((60,45))[0]>curve.getpixel((60,90))[0]

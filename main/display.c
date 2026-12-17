@@ -38,6 +38,7 @@ static void *limited(void *ud,void *p,size_t old,size_t n){
 static void budget(lua_State *L,lua_Debug *ar){
     (void)ar;
     scene *s=get(L);
+    if(script_cancelled())luaL_error(L,"cancelled");
     if(++s->ticks>1000||esp_timer_get_time()>s->deadline)luaL_error(L,"execution limit");
     if(!(s->ticks%100))taskYIELD();
 }
@@ -53,7 +54,9 @@ static int color(lua_State *L,int i){
         if(n==7&&*v=='#'&&strspn(v+1,"0123456789ABCDEFabcdef")==6)return strtol(v+1,NULL,16);
     }
     lua_Integer c=luaL_checkinteger(L,i);
-    if(c<0||c>0xffffff)return luaL_error(L,"expected 0xRRGGBB");
+    // 兼容带不透明前缀的 ARGB，不丢弃其他透明度。
+    if((uint64_t)c>=0xff000000ULL&&(uint64_t)c<=0xffffffffULL)return c&0xffffff;
+    if(c<0||c>0xffffff)return luaL_error(L,"expected 0xRRGGBB or 0xFFRRGGBB; use opacity(0..1) for alpha");
     return c;
 }
 static int rgb(lua_State *L){
@@ -311,13 +314,18 @@ static void render(scene *s,frame_sink send){
         int64_t t=esp_timer_get_time();
         send('P',head,54);
         for(int y=s->h-1;y>=0;y--){
+            if(script_cancelled())return;
             memset(row,0,stride);
             for(int i=first;i<j;i++)scan(s->list[i],y,s->w,s->list);
             send('P',row,stride);
             if(!(y%64))vTaskDelay(1);
         }
         int ms=s->list[j].x-(esp_timer_get_time()-t)/1000;
-        if(ms>0&&j+1<s->count)vTaskDelay(pdMS_TO_TICKS(ms));
+        while(ms>0&&j+1<s->count){
+            if(script_cancelled())return;
+            int part=ms>20?20:ms;
+            vTaskDelay(pdMS_TO_TICKS(part));ms-=part;
+        }
         first=j+1;
     }
 }

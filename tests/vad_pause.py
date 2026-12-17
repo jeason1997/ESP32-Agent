@@ -1,8 +1,5 @@
 """离线回放两段话，验证中途停顿和轻声不会被误当作结束。"""
-import sys,wave,array
-from pathlib import Path
-root=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(root))
+import array
 from simulator import Board
 from audio_fixture import speech_sample
 data=speech_sample()
@@ -13,7 +10,7 @@ for mode,gap,limit in [(1,40,60),(4,65,90),(3,15,40)]:
     b=Board('COM4')
     try:
         b.s.timeout=5
-        assert b.cmd('H',b'test')==b'C3-9'
+        assert b.cmd('H',b'test')==b'C3-10'
         b.send('B',bytes([mode]))
         pos=0
         while True:

@@ -87,7 +87,7 @@ static int path_shape_fill(lua_State *L){
         if(op=='M')cmd=cmd=='M'?'L':'l';
         p=skip_sep(p);
     }
-    if(m->u<3)return luaL_error(L,"path needs at least three vertices");
+    if(m->u<3&&(m->u!=2||!m->x||clip))return luaL_error(L,"fill needs 3 vertices; two points require a stroke");
     return 0;
 }
 static void path_point(const mark *style,int i,int *x,int *y){
@@ -108,12 +108,12 @@ static void scan_path(mark m,int y,int width,const mark *style){
         for(int i=0;i<m.u;i++){
             int x1,y1;
             path_point(style,i,&x1,&y1);
-            if((y0>sy)!=(y1>sy)){
+            if(m.u>2&&(y0>sy)!=(y1>sy)){
                 int x=x0+(sy-y0)*(x1-x0)/(y1-y0),k=n++;
                 while(k&&xs[k-1]>x){xs[k]=xs[k-1];k--;}
                 xs[k]=x;
             }
-            if(radius&&sub==2){
+            if(radius&&sub==2&&(m.u>2||i)){
                 int dx=x1-x0,dy=y1-y0,ax=x0<x1?x0:x1,bx=x0>x1?x0:x1;
                 int ay=y0<y1?y0:y1,by=y0>y1?y0:y1;
                 if(sy>=ay-radius-2&&sy<=by+radius+2){

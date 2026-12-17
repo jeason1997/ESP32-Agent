@@ -1,11 +1,5 @@
 """联网回归，使用开发板自己的网络和密钥。仅在无外接负载的 SuperMini 上执行。"""
-import sys
-from pathlib import Path
-root=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(root))
 import simulator as app
-app.OUT=root/'logs/test'
-app.OUT.mkdir(exist_ok=True,parents=True)
 def ask(q):
     log=[]
     def emit(text,p=None):

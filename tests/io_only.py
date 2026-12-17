@@ -1,7 +1,5 @@
 """普通问答只能传屏幕尺寸、用户输入及控制帧，不得带入主机时间或凭据。"""
-from pathlib import Path
-import struct,sys
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import struct
 import simulator
 class Link:
     def __init__(self,port):
@@ -9,7 +7,7 @@ class Link:
     def close(self):pass
     def cmd(self,op,data=b''):
         frames.append((op,data))
-        return {'H':b'C3-9','G':data,'W':b'0.0.0.0'}[op]
+        return {'H':b'C3-10','G':data,'W':b'0.0.0.0'}[op]
     def send(self,op,data):frames.append((op,data))
     def read(self):return 'E',b''
 simulator.Board=Link

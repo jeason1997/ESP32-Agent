@@ -36,7 +36,7 @@ static bool make_preview(const program_t *p){
     if(!png)return false;
     thumb=(thumb_t){png,w,h,p->w,p->h,p->h,0};
     char report[160];
-    bool ok=lua_display(p->code,p->w,p->h,resp,sizeof resp,thumbnail,report,sizeof report);
+    bool ok=draw_job(p,thumbnail,report,sizeof report);
     thumb.png=NULL;
     if(ok){
         memcpy(png,"\x89PNG\r\n\x1a\n",8);

@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+bool script_cancelled(void);
 #define SCRIPT_MAX 8192
 #define AXIS_MAX 1024
 typedef void (*frame_sink)(char kind,const void *data,int n);

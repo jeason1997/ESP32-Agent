@@ -19,7 +19,7 @@ static void wifi_start(void){
     esp_wifi_set_ps(WIFI_PS_NONE);
 }
 static char join_ap(unsigned char *data,int n){
-    if(n<3||!data[0]||data[0]>32||n-1-data[0]>63||n<=data[0])return '!';
+    if(n<2||!data[0]||data[0]>32||n-1-data[0]>63||n<=data[0])return '!';
     wifi_start();
     wifi_config_t cfg={0};
     memcpy(cfg.sta.ssid,data+1,data[0]);

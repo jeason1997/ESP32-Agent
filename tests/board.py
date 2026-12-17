@@ -1,14 +1,11 @@
 import sys,time,subprocess
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(root))
 import simulator
 from PIL import Image
 def offline(event,args):
     if event in ('socket.connect','socket.getaddrinfo'):raise AssertionError(event)
 sys.addaudithook(offline)
-simulator.OUT=root/'logs'/'test'
-simulator.OUT.mkdir(exist_ok=True,parents=True)
 port='COM4'
 def run(q='',pic='',speak=False,**kw):
     messages=[]
@@ -17,7 +14,7 @@ def run(q='',pic='',speak=False,**kw):
         messages.append(msg)
         if p:pictures.append(p)
     simulator.run(port,q,pic,False,speak,emit,mute=True,testing=True,
-        on_script=lambda *a:scripts.append(a),**kw)
+        on_link=scripts.append,**kw)
     return '\n'.join(messages)
 pictures=[]
 scripts=[]
@@ -47,13 +44,13 @@ if '--online' in sys.argv:
     run('请记住我的测试代号是蓝鲸73，只回复收到。')
     count=len(pictures)
     run('请画一个8x8像素红心，白色背景，不要放大')
-    assert len(pictures)>count and scripts[-1][:2]==(8,8)
+    assert len(pictures)>count and (scripts[-1].width,scripts[-1].height)==(8,8)
 saved=scripts[-1]
 scripts.clear()
 subprocess.run([sys.executable,'-m','esptool','--chip','esp32c3','-p',port,'run'],check=True)
 time.sleep(2)
 log=run(restore=True)
-assert scripts==[saved]
+assert scripts[-1]==saved
 run(replay=True)
 if '--online' in sys.argv:
     assert '蓝鲸73' in log
@@ -64,7 +61,7 @@ if '--online' in sys.argv:
     assert '蓝鲸73' in run('我刚才的测试代号是什么？只回复代号。',speak=True)
     count=len(pictures)
     reply=run('把上次画的红心改成蓝色，保留原来的大小和背景')
-    assert '读取上一次 AI 绘图' in reply and len(pictures)>count and scripts[-1][:2]==(8,8)
+    assert '读取上一次 AI 绘图' in reply and len(pictures)>count and (scripts[-1].width,scripts[-1].height)==(8,8)
     assert 'get_device_status' in run('通过设备工具获取当前WiFi信号强度')
     assert 'DeepSeek ·' in run('图上有什么？',pictures[2])
 run(reset=True)

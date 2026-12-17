@@ -1,7 +1,5 @@
 """不访问真实麦克风。模拟板端握手期间开始、停止及队列排空。"""
-from pathlib import Path
-import sys,threading
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import threading
 import simulator,voice
 
 last_read=threading.Event()
@@ -26,7 +24,7 @@ class Board:
         self.s=self
     def close(self):pass
     def cmd(self,op,data=b''):
-        if op=='H':return b'C3-9'
+        if op=='H':return b'C3-10'
         if op=='G':return data
         assert op=='W'
         assert last_read.wait(2) and mic.ready.is_set()

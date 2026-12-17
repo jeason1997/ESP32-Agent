@@ -2,7 +2,6 @@
 import math,struct,sys,time
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(root))
 from simulator import Board
 blocks=int(sys.argv[1]) if len(sys.argv)>1 else 601
 assert 1<=blocks<=3998
@@ -13,7 +12,7 @@ b.s.timeout=8
 audio=bytearray()
 sent=0
 try:
-    assert b.cmd('H',b'test')==b'C3-9'
+    assert b.cmd('H',b'test')==b'C3-10'
     start=time.monotonic()
     b.send('B')
     while True:

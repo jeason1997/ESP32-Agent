@@ -1,10 +1,5 @@
-import sys,time,wave
-from pathlib import Path
-root=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(root))
-import simulator,voice
-simulator.OUT=root/"logs"/"test"
-simulator.OUT.mkdir(parents=True,exist_ok=True)
+import sys, time
+import simulator
 def block_network(event,args):
     if event in ('socket.connect','socket.getaddrinfo'):raise AssertionError(event)
 sys.addaudithook(block_network)

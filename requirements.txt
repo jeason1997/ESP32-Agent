@@ -1,7 +1,2 @@
 pyserial
-pywin32
-Pillow>=10
-PyAudioWPatch
-numpy
-opencv-python-headless
 esptool>=5,<6

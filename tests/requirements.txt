@@ -1,0 +1,6 @@
+-r ../requirements.txt
+pywin32
+Pillow>=10
+PyAudioWPatch
+numpy
+playwright

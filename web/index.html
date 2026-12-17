@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>ESP32 Agent</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;color:#202628;background:#fff;font:15px/1.7 system-ui,"Microsoft YaHei",sans-serif;--accent:#006f5c;--line:#e5e9e8}button,input,select,textarea{font:inherit;color:inherit}button,summary{cursor:pointer}button,.pill{display:inline-flex;align-items:center;justify-content:center;gap:7px;background:none;border:none;border-radius:11px;padding:8px 12px;font-size:14px;white-space:nowrap}button:hover,button.active,.pill{background:#edf6f2;color:var(--accent)}button:disabled{opacity:.48;cursor:default}svg{height:19px;width:19px;flex:none;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}.primary{background:var(--accent);color:white;padding:10px 18px}.primary:hover{color:white;background:#075044}.bar,header,footer,.brand{display:flex;align-items:center;gap:10px}.end{margin-left:auto}.brand{letter-spacing:-.5px;font-size:18px;font-weight:650}.logo{background:#123c34;border-radius:11px;width:34px;height:34px;display:grid;place-items:center}.logo svg{width:23px;height:23px;color:#94f4c9;stroke-width:2}
+#app{height:100dvh;display:grid;grid-template-rows:auto 1fr auto}header{padding:14px clamp(14px,3vw,48px);border-bottom:1px solid var(--line)}#state{color:#657472;font:13px system-ui}#state:before{content:'';width:7px;height:7px;border-radius:50%;background:#b5bcbc}#state.ok:before{background:#14aa7e;box-shadow:0 0 0 4px #edfaf5}main{overflow:auto;scrollbar-width:thin;scrollbar-color:#d7dedc transparent}.wrap{width:min(780px,93%);margin:auto}#chat{padding:24px 6px}section{margin:14px 0 35px}.user,.reply,.log{white-space:pre-wrap;overflow-wrap:anywhere}.user{width:fit-content;max-width:82%;margin:0 0 18px auto;border-radius:20px 20px 5px 20px;padding:10px 17px;background:#e5f5ee;color:#113f34}.reply{font-size:16px;line-height:1.85}.reply img,.user img{display:block;max-width:100%;border-radius:13px;margin:8px 0}.user img{max-height:112px}details{margin-bottom:8px;color:#76817f;font-size:13px}summary{display:flex;align-items:center;gap:5px;width:fit-content;list-style:none}summary::-webkit-details-marker{display:none}summary:after{content:"";width:6px;height:6px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);margin-left:3px}details[open] summary:after{transform:rotate(45deg)}.log{padding-left:14px;border-left:2px solid var(--line);margin:10px 5px;line-height:2}.link{padding:3px 0;color:var(--accent);font-size:13px;display:flex}
+#blank{text-align:center;margin:16vh auto 0}h1,h2,p{margin:0 0 12px}h1{font-size:28px;font-weight:600}h2{font-size:20px}small,p{color:#74807d;font-size:13px}#blank .logo{margin:0 auto 22px;transform:scale(1.4)}#blank button{border:1px solid var(--line);margin:6px}
+footer{padding:5px 0 max(16px,env(safe-area-inset-bottom));flex-direction:column}#composer{border:1px solid #d7dfdc;border-radius:23px;padding:14px 12px 11px;box-shadow:0 4px 24px #102d2010;width:100%}#composer:focus-within{border-color:#9fbeb4}textarea{width:100%;resize:none;border:none;outline:none}#prompt{display:block;min-height:60px;max-height:24vh;padding:1px 7px;font-size:16px}#send,#stop{border-radius:50%;padding:11px}#stop,.danger{background:#fff0ed;color:#ba412e}#filetag{max-width:100%;overflow:hidden}#filetag img{height:48px;border-radius:8px}#record.active{color:#bd4231;background:#fff0ed}footer small{font-size:12px}#tip{position:fixed;bottom:185px;left:50%;transform:translateX(-50%);background:#183c36;color:white;padding:9px 16px;border-radius:14px;z-index:5;width:max-content;max-width:90%}
+dialog,.card{color:inherit;width:min(440px,93%);border:1px solid var(--line);border-radius:24px;padding:26px;box-shadow:0 16px 70px #08231c17}dialog::backdrop{background:#11292444;backdrop-filter:blur(3px)}dialog h2{margin:0}dialog .bar{margin-bottom:15px}dialog p{white-space:pre-wrap;overflow-wrap:anywhere}.card{margin:auto;background:white}#setup{background:#f2f7f5;display:flex;min-height:100dvh;padding:22px 0}#setup .brand{margin-bottom:30px}input:not([type=checkbox]),select,#source{display:block;width:100%;min-width:0;padding:10px 12px;border:1px solid #dce4e1;border-radius:10px;background:#fafcfb;margin:5px 0 15px;outline-color:var(--accent)}label{display:block;font-size:14px;margin-top:10px}input[type=checkbox]{accent-color:var(--accent)}#edit{width:min(720px,96%)}#source{height:48vh;background:#162522;color:#c1f3dd;font:14px/1.6 Consolas,monospace;tab-size:2;white-space:pre}#jobs div{padding:10px 0;border-top:1px solid var(--line);font-size:14px;white-space:pre-line}video{width:100%}.error{color:#b54536}form>.primary{width:100%;margin-top:12px}[hidden]{display:none!important}
+@media(max-width:600px){header,.bar{gap:3px}header button,.bar button{padding:9px}.wide{display:none}.brand{font-size:16px}#state{font-size:12px}.reply{font-size:15px}#composer{padding:10px}#chat{padding-top:8px}dialog,.card{padding:20px}input:not([type=checkbox]),select{font-size:16px}#blank{margin-top:10vh}h1{font-size:23px}}
+#scroll{overflow-anchor:none}#older{display:flex;margin:12px auto 0;color:#697774;font-size:13px}#filetag{background:#eff7f4;white-space:normal;overflow-wrap:anywhere;margin-bottom:8px;text-align:left}
+</style>
+<div id="app">
+<header><div class="brand"><span class="logo" data-i="bot"></span>ESP32 Agent</div><button id="state" onclick="connect()">连接中</button>
+<button class="end" data-i="tasks" onclick="tasks()" title="后台任务"><span class="wide">任务</span></button>
+<button data-i="settings" onclick="settings()" title="设备设置"><span class="wide">设置</span></button></header>
+<main id="scroll"><button id="older" hidden onclick="olderPage()">加载更早的消息</button><div id="blank" hidden><span class="logo" data-i="bot"></span><h1>想让设备做点什么？</h1>
+<button onclick="suggest(this)">查看设备状态</button><button onclick="suggest(this)">画一幅海边日落</button></div><div class="wrap" id="chat"></div></main>
+<footer class="wrap"><div id="composer">
+<button id="filetag" hidden onclick="attach(null)"></button>
+<textarea rows="1" id="prompt" placeholder="发消息，或让设备执行任务…" aria-label="消息"></textarea>
+<div class="bar"><input hidden type="file" id="file" accept="image/*,text/*,.txt,.md,.csv,.json,.jsonl,.xml,.yaml,.yml,.ini,.toml,.log,.py,.lua,.c,.h,.cpp,.hpp,.ino,.js,.ts,.jsx,.tsx,.html,.css,.java,.go,.rs,.sh,.ps1,.sql,.cs,.vue,.kt,.swift,.rb,.php,.bat"><input hidden type="file" id="photo" accept="image/*" capture="environment">
+<button data-i="plus" onclick="$('file').click()" title="添加图片、文本或代码文件"></button>
+<button data-i="cam" onclick="camera()" title="拍照"></button>
+
+<button class="end" id="read" data-i="sound" onclick="toggleRead()" title="朗读回答"></button>
+<button data-i="mic" id="record" onclick="record()" title="录音"><span id="micLabel"></span></button>
+<button class="primary" data-i="up" id="send" onclick="submitChat()" title="发送"></button>
+<button hidden data-i="stop" id="stop" onclick="interrupt()" title="停止"></button>
+</div></div><small id="status">DeepSeek Flash　·　ESP32-C3</small></footer></div>
+<div id="tip" hidden></div>
+<div id="setup" hidden><form class="card" autocomplete="off" id="provision"><div class="brand"><span class="logo" data-i="bot"></span>ESP32 Agent</div><h2>连接 Wi-Fi</h2><p>请选择 2.4 GHz 网络。连接成功后，设备会显示新的访问地址。</p>
+<label>设备码<input id="pair" type="password" placeholder="与热点密码相同" required autocomplete="off" maxlength="12"></label>
+<label>Wi-Fi 名称<input id="ssid" required autocomplete="off"></label><label>Wi-Fi 密码<input type="password" id="pwd" placeholder="开放网络留空"></label><label>DeepSeek API Key<input type="password" autocomplete="off" id="api" placeholder="首次必填，已设置可留空"></label><button class="primary">连接并保存</button><p id="result" role="status"></p></form></div>
+<dialog id="login"><form id="loginform"><h2>连接设备</h2><p>输入刷写时显示的 12 位设备码，与配网热点密码相同。</p><input id="key" type="password" required autocomplete="off" maxlength="12" placeholder="设备码"><p class="error" id="loginerr"></p><button class="primary">连接</button></form></dialog>
+<dialog id="prefs"><div class="bar"><h2>设备设置</h2></div><p id="info"></p><label>屏幕宽度 × 高度</label><div class="bar"><input id="w" type="number" value="240" min="1" max="1024"><input id="h" type="number" value="240" min="1" max="1024"></div>
+<label>朗读音色<select id="voice"><option value="stella">海星 · 女声</option><option value="tide">暗潮 · 男声</option></select></label><label>停顿后发送<select id="pause"><option value="3">1.2 秒</option><option value="1" selected>1.8 秒</option><option value="4">2.7 秒</option><option value="2">手动结束</option></select></label>
+<label>麦克风<select id="input"><option value="">系统默认</option></select></label><label><input type="checkbox" id="continuous"> 连续对话（手动开始第一轮）</label>
+<div class="bar"><button onclick="forget()">断开并忘记设备码</button><button class="primary end" onclick="save()">保存</button></div><p class="error"></p></dialog>
+<dialog id="task"><div class="bar"><h2>后台任务</h2><button onclick="tasks()">刷新</button></div><div id="jobs"></div><button onclick="editor()">新建 Lua 任务</button><button class="danger" onclick="tasks('z')">全部停止</button><p class="error"></p></dialog>
+<dialog id="edit"><div class="bar"><h2 id="title"></h2></div><textarea id="source" spellcheck="false"></textarea><div class="bar" id="size"><input type="number" id="ew"><input type="number" id="eh"></div><button class="primary" onclick="runCode()">在设备上执行</button><p class="error"></p></dialog>
+<dialog id="cam"><div class="bar"><h2>拍照</h2></div><video autoplay playsinline muted></video><button class="primary" onclick="snap()">拍摄</button></dialog>
+<script>
+'use strict'
+const $=id=>document.getElementById(id), icons={
+bot:'M12 3v3M5 6h14q2 0 2 2v10q0 2-2 2H5q-2 0-2-2V8q0-2 2-2M8.5 11v4m7-4v4',
+settings:'M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
+tasks:'M3 6l2 2 4-5m-6 14 2 2 4-5M13 6h8m-8 11h8',
+plus:'M12 4v16M4 12h16',up:'M12 20V4m-7 7 7-7 7 7',stop:'M6 6h12v12H6z',
+mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0m-7 7v4',
+cam:'M3 7h4l2-3h6l2 3h4q1 0 1 2v10q0 1-2 1H4q-2 0-2-2V9q0-2 1-2M8 13a4 4 0 1 0 8 0a4 4 0 1 0-8 0',
+sound:'M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8m3-11q6 7 0 14',
+close:'M6 6l12 12M6 18 18 6'}
+function add(parent,tag,cls='',text=''){let e=document.createElement(tag);e.className=cls;e.textContent=text;parent.append(e);return e}
+for(let e of document.querySelectorAll('dialog .bar:first-child')){let b=add(e,'button','end');b.dataset.i='close';b.title='关闭';b.onclick=()=>e.closest('dialog').close()}
+for(let e of document.querySelectorAll('[data-i]'))e.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24"><path d="'+icons[e.dataset.i]+'"/></svg>')
+
+const enc=s=>new TextEncoder().encode(s),txt=a=>new TextDecoder().decode(a)
+const bytes=(...a)=>new Uint8Array(a),word=n=>bytes(n,n>>8),long=n=>bytes(n,n>>8,n>>16,n>>24)
+function join(...parts){let out=new Uint8Array(parts.reduce((n,b)=>n+b.length,0)),i=0;for(let b of parts){out.set(b,i);i+=b.length}return out}
+const view=b=>new DataView(b.buffer,b.byteOffset,b.length),u16=(b,i)=>view(b).getUint16(i,true),u32=(b,i)=>view(b).getUint32(i,true)
+let code=location.hash.slice(1)||localStorage.code||'',busy=false,channel,timer,turn,reference,photoData,speaker,playUntil=0,mic,stopping=false,continuous=false
+if(location.hash)history.replaceState(null,'','/')
+const wait=n=>new Promise(r=>setTimeout(r,n))
+function notice(s){
+ let d=document.querySelector('dialog[open] .error')
+ if(d){d.textContent=s;return}
+ $('tip').textContent=s;$('tip').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('tip').hidden=true,5000)
+}
+function state(s,ok=false){$('state').textContent=s;$('state').classList.toggle('ok',ok)}
+function phase(s){$('status').textContent=s||'DeepSeek Flash　·　ESP32-C3'}
+async function socket(){
+ let ws=new WebSocket('ws://'+location.host+'/ws'),queue=[],wake,dead=false
+ ws.binaryType='arraybuffer'
+ ws.onmessage=e=>{queue.push(new Uint8Array(e.data));wake?.()}
+ ws.onclose=()=>{dead=true;wake?.()}
+ await new Promise((resolve,reject)=>{
+  let timeout=setTimeout(()=>{ws.close();reject(Error('连接超时'))},6500)
+  ws.onopen=()=>{clearTimeout(timeout);resolve()}
+  ws.onerror=()=>{clearTimeout(timeout);reject(Error('设备忙或离线，点击顶部状态重连'))}
+ })
+ function send(op,b=bytes()){ws.send(join(enc(op),b))}
+ async function read(){
+  if(!queue.length&&!dead)await new Promise(res=>{let t=setTimeout(res,125000);wake=()=>{clearTimeout(t);res()}})
+  if(!queue.length)throw Error('设备连接中断，请重连')
+  let b=queue.shift(),op=String.fromCharCode(b[0]),data=b.subarray(1)
+  if(op=='!')throw Error(txt(data))
+  return [op,data]
+ }
+ async function cmd(op,b){send(op,b);let [reply,d]=await read();if(op!=reply)throw Error('设备响应异常');return txt(d)}
+ return {cmd,read,send,close:async()=>{ws.close();if(!dead)await Promise.race([new Promise(r=>wake=r),wait(400)])}}
+}
+// 一个交互独占一条连接，结束后释放。板端后台任务不依赖浏览器保持连接。
+async function transact(work,setup=false){
+ if(busy){notice('请等待当前操作完成');return false}
+ busy=true;stopping=false;$('send').disabled=true
+ try{
+  channel=await socket()
+  await channel.cmd('h',enc(code))
+  if(!setup){await channel.cmd('H');state('已连接',true)}
+  await work(channel)
+  return true
+ }catch(e){
+  if(e.message.includes('设备码')&&!setup){state('未配对');$('login').showModal()}
+  if(/连接中断|离线|连接超时/.test(e.message))state('重连')
+  if(setup)throw e
+  if(turn)add(turn.node,'div','error',e.message)
+  else notice(e.message)
+  return false
+ }finally{
+  finish();endMic();if(channel)await channel.close()
+  channel=null;busy=false;$('send').disabled=false;$('send').hidden=false;$('stop').hidden=true;phase()
+ }
+}
+// 历史页在离屏片段中组装，实时响应直接进入当前对话。
+let fragment=null,cursor=0
+function bottom(force=false){if(fragment)return;let e=$('scroll');if(force||e.scrollHeight-e.scrollTop-e.clientHeight<150)e.scrollTop=e.scrollHeight}
+function finish(){if(turn){turn.details.open=false;turn=null;bottom()}}
+function start(text,image){
+ finish();if(!fragment)$('blank').hidden=true
+ let node=add(fragment||$('chat'),'section')
+ if(text||image){
+  let u=add(node,'div','user',text)
+  if(image)add(u,'img').src=image
+ }
+ let details=add(node,'details'),summary=add(details,'summary','','执行详情'),log=add(details,'div','log')
+ details.hidden=true
+ turn={node,details,summary,log};bottom(true)
+}
+function trace(s,ref){
+ if(!turn)start()
+ turn.details.hidden=false;turn.details.open=true
+ if(ref){
+  let title=(u16(ref,8)?'绘图':'外设')+'代码 #'+u32(ref,0)+'.'+(ref[14]+1)
+  turn.summary.textContent='执行详情 · 含代码'
+  add(turn.log,'button','link',title+(ref[15]?'':' · 执行失败')+' ↗').onclick=()=>editor(ref,title)
+ }else add(turn.log,'div','',s)
+ bottom()
+}
+function answer(s){if(!turn)start();add(turn.node,'div','reply',s);bottom(true)}
+async function connect(){
+ if(!code){state('未配对');$('login').showModal();return}
+ await transact(async c=>{
+  localStorage.code=code;$('login').close()
+  $('voice').value=await c.cmd('V')
+  await loadPage(c,0)
+ })
+}
+async function loadPage(c,before){
+ c.send('J',long(before))
+ const rows=[]
+ let next
+ while(true){
+  const [op,b]=await c.read()
+  if(op=='E'){next=b.length==4?u32(b,0):0;break}
+  rows.push([op,b])
+ }
+ // 离屏构造整页，避免逐条滚动。向前翻页时原首条消息保持原屏幕坐标。
+ const chat=$('chat'),sc=$('scroll'),anchor=chat.firstElementChild,top=anchor?.getBoundingClientRect().top
+ fragment=document.createDocumentFragment()
+ try{
+  for(const [op,b] of rows){
+   if(op=='u')start(txt(b))
+   if(op=='k')trace('',b)
+   if(op=='a'){answer(txt(b));finish()}
+   if(op=='m'){trace(txt(b));finish()}
+  }
+  cursor=next
+  $('older').hidden=!cursor
+  if(before)chat.prepend(fragment)
+  else{
+   for(const img of chat.querySelectorAll('img'))URL.revokeObjectURL(img.src)
+   chat.replaceChildren(fragment)
+  }
+  $('blank').hidden=!!chat.childElementCount
+  if(before&&anchor)sc.scrollTop+=anchor.getBoundingClientRect().top-top
+  else sc.scrollTop=sc.scrollHeight
+ }finally{fragment=null;turn=null}
+}
+async function olderPage(){
+ if(!cursor||busy)return
+ const btn=$('older')
+ btn.disabled=true;btn.textContent='加载中…'
+ try{await transact(c=>loadPage(c,cursor))}
+ finally{btn.disabled=false;btn.textContent='加载更早的消息'}
+}
+const scroller=$('scroll')
+let lastY=0
+scroller.addEventListener('scroll',()=>{
+ const y=scroller.scrollTop
+ if(y<lastY&&y<75)olderPage()
+ lastY=y
+})
+scroller.addEventListener('wheel',e=>{if(e.deltaY<0&&scroller.scrollTop<=1)olderPage()},{passive:true})
+$('loginform').onsubmit=e=>{e.preventDefault();code=$('key').value.trim();connect()}
+function forget(){delete localStorage.code;location.reload()}
+function dims(w='w',h='h'){return join(word(+$(w).value),word(+$(h).value))}
+async function settings(){
+ if(busy)return notice('请等待当前操作完成')
+ $('prefs').showModal()
+ $('info').textContent='正在读取…'
+ await transact(async c=>{$('info').textContent=await c.cmd('O')})
+ devices()
+}
+async function devices(){
+ let list=await navigator.mediaDevices?.enumerateDevices()
+ if(!list)return
+ $('input').length=1
+ for(let d of list)if(d.kind=='audioinput'&&d.deviceId)$('input').add(new Option(d.label||'麦克风',d.deviceId))
+ $('input').value=localStorage.input||''
+}
+function toggleRead(){$('read').classList.toggle('active');$('read').title=$('read').classList.contains('active')?'关闭朗读':'朗读回答';localStorage.read=$('read').classList.contains('active')?'1':'0'}
+for(let id of ['w','h','pause'])if(localStorage[id])$(id).value=localStorage[id]
+$('continuous').checked=localStorage.continuous=='1'
+if(localStorage.read=='1')toggleRead()
+async function save(){
+ if(!['w','h'].every(i=>Number.isInteger(+$(i).value)&&+$(i).value>=1&&+$(i).value<=1024))return notice('尺寸应为 1–1024 的整数')
+ await transact(async c=>{
+  await c.cmd('G',dims());await c.cmd('V',enc($('voice').value))
+  for(let id of ['w','h','pause','input'])localStorage[id]=$(id).value
+  localStorage.continuous=$('continuous').checked?'1':'0'
+  $('prefs').close()
+ })
+}
+async function tasks(action,id){
+ if(busy)return notice('请等待当前操作完成')
+ $('task').showModal()
+ await transact(async c=>{
+  if(action=='z')await c.cmd('z')
+  else if(action)await c.cmd('b',join(enc(action),long(id)))
+  if(action)await wait(100)
+  $('jobs').replaceChildren()
+  for(let line of (await c.cmd('b')).split('\n')){
+   if(!line)continue
+   let row=add($('jobs'),'div','',line),m=line.match(/^#(\d+) /)
+   if(m){
+    add(row,'br');let paused=line.includes('暂停')
+    add(row,'button','',paused?'继续':'暂停').onclick=()=>tasks(paused?'r':'p',+m[1])
+    add(row,'button','danger','停止').onclick=()=>tasks('s',+m[1])
+   }
+  }
+ })
+}
+async function editor(ref,title){
+ let source=''
+ if(ref&&!await transact(async c=>{source=await c.cmd('j',ref)}))return
+ $('task').close();reference=ref;$('title').textContent=title||'新建外设任务'
+ $('source').value=source;$('size').hidden=!ref||!u16(ref,8)
+ if(ref){$('ew').value=u16(ref,8);$('eh').value=u16(ref,10)}
+ $('edit').showModal()
+}
+function runCode(){
+ let data=enc($('source').value),io=$('size').hidden
+ if(!data.length||data.length>(io?2048:8192))return notice('请检查代码长度')
+ let hdr=join(reference||bytes(),io?long(0):dims('ew','eh'),word(data.length))
+ $('edit').close()
+ transact(async c=>{start();trace('在设备上执行 Lua');c.send(reference?'e':'L',hdr);await stream(c,data)})
+}
+const stages={RECHECK:'检测到旧回执，重新核对当前请求',DRAW_RETRY:'未收到绘图调用，正在重新请求',lua_jobs:'管理后台任务',TLS:'建立安全连接',HTTP:'请求已发出',DATA:'接收响应',ASR:'识别语音',TTS:'生成语音',IO:'执行外设操作',LUA:'板端绘图',JOB:'运行 Lua',DONE:'脚本结束',DEVICE:'查询设备',RECALL:'读取板端作品',PREVIEW:'检查画面',CANCEL:'已取消'}
+// 设备按需拉取附件与音频。只有整幅画面解码成功后才回复 K 确认帧。
+async function stream(c,raw=bytes(),photo=bytes()){
+ let pos=0,parts=[],total=0,frame,playing=false,rendering=false
+ while(true){
+  let [op,b]=await c.read()
+  if(op=='E')break
+  if(op=='U'){c.send('U',await mic.next());continue}
+  if(mic)endMic()
+  if(op=='I'){c.send('I',photo.subarray(pos,pos+768));pos+=768}
+  if(op=='F'){c.send('F',raw.subarray(pos,pos+2048));pos+=2048}
+  if(op=='V'){turn.node.querySelector('.user').firstChild.textContent=txt(b)}
+  if(op=='v')$('voice').value=txt(b)
+  if(op=='M'){
+   let s=txt(b);trace(stages[s]||s);if(stages[s])phase(stages[s]+'…')
+   if(s=='JOB'||s=='DONE'){rendering=s=='JOB';controls(rendering?'x':'')}
+  }
+  if(op=='k')trace('',b)
+  if(op=='m'){trace(txt(b));if(!frame)answer(txt(b))}
+  if(op=='P'){
+   parts.push(b);total+=b.length
+   if(parts[0].length>=26&&total==u32(parts[0],2)){
+    let url=URL.createObjectURL(new Blob(parts,{type:'image/bmp'}))
+    if(!frame){let a=add(add(turn.node,'div','reply'),'a');a.download='esp32.bmp';frame=add(a,'img')}
+    if(frame.src)URL.revokeObjectURL(frame.src)
+    frame.parentNode.href=frame.src=url
+    frame.size=[u32(parts[0],18),Math.abs(view(parts[0]).getInt32(22,true))]
+    parts=[];total=0;bottom()
+   }
+  }
+  if(op=='K'){
+   if(!frame||total||frame.size[0]!=u16(b,0)||frame.size[1]!=u16(b,2))throw Error('画面不完整')
+   await frame.decode();bottom();c.send('K',b)
+  }
+  if(op=='R'){
+   answer(txt(b));turn.details.open=false;bottom(true)
+   if(localStorage.read!='1'||stopping)break
+   controls('X');playing=true;c.send('Z')
+  }
+  if(op=='A'&&!stopping)play(b)
+ }
+ while(playing&&!stopping&&speaker&&speaker.currentTime<playUntil)await wait(50)
+}
+function controls(s){$('stop').dataset.op=s;$('stop').hidden=!s;$('send').hidden=!!s}
+function interrupt(){
+ stopping=true;continuous=false
+ if(channel)channel.send($('stop').dataset.op)
+ if(speaker){speaker.close();speaker=null;playUntil=0}
+ controls('');phase('已请求停止')
+}
+function audio(){
+ if(!speaker)speaker=new AudioContext()
+ speaker.resume()
+}
+function play(b){
+ let data=new Int16Array(b.slice().buffer),buf=speaker.createBuffer(1,data.length,24000),a=buf.getChannelData(0)
+ for(let i=0;i<a.length;i++)a[i]=data[i]/32768
+ let src=speaker.createBufferSource();src.buffer=buf;src.connect(speaker.destination)
+ if(playUntil<speaker.currentTime)playUntil=speaker.currentTime+.24
+ src.start(playUntil);playUntil+=buf.duration
+}
+
+function suggest(b){$('prompt').value=b.textContent;$('prompt').focus()}
+$('prompt').onkeydown=e=>{if(e.key=='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();submitChat()}}
+$('prompt').oninput=function(){this.style.height='auto';this.style.height=this.scrollHeight+'px'}
+async function submitChat(voice=false){
+ if(busy)return
+ let original=$('prompt').value,q=original.trim(),image=photoData,doc=image?.name
+ if(doc&&voice){endMic();return notice('文本附件请配合键盘提问')}
+ if(!voice&&!q&&!image)return
+ if(!code){$('login').showModal();endMic();return}
+ if(localStorage.read=='1')audio()
+ if(doc)q='附件 · '+doc+'\n'+(q||'请概括附件内容')
+ let prompt=voice?bytes(+$('pause').value):enc(q||'请描述这张图片')
+ if(prompt.length>(doc?1023:2044))return notice('问题太长，请分开发送')
+ let ok=await transact(async c=>{
+  await c.cmd('G',dims())
+  start(voice?'正在聆听…':q,image?.url)
+  if(!voice&&$('prompt').value===original){$('prompt').value='';$('prompt').oninput()}
+  if(image===photoData)attach(null)
+  trace('Wi-Fi · '+await c.cmd('W'))
+  let data=image?.data||bytes()
+  c.send(doc?'f':'Q',join(long(data.length),prompt))
+  await stream(c,doc?data:bytes(),doc?bytes():data)
+ })
+ if(voice&&ok&&continuous&&!document.hidden)setTimeout(()=>{if(continuous&&!busy&&!document.hidden&&!document.querySelector('dialog[open]'))record()},300)
+}
+function attach(pic){
+ if(photoData?.url&&!turn)URL.revokeObjectURL(photoData.url)
+ photoData=pic;let tag=$('filetag');tag.replaceChildren();tag.hidden=!pic
+ if(pic?.name)tag.textContent=pic.name+' · '+pic.data.length+' B　移除 ×'
+ else if(pic){add(tag,'img').src=pic.url;tag.append('移除 ×')}
+}
+async function resize(src,w,h){
+ let canvas=document.createElement('canvas')
+ for(let size of [640,512,384,320,240]){
+  let ratio=Math.min(1,size/w,size/h)
+  canvas.width=Math.max(1,Math.round(w*ratio));canvas.height=Math.max(1,Math.round(h*ratio))
+  let ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(src,0,0,canvas.width,canvas.height)
+  for(let q of [.85,.75,.65,.55]){
+   let blob=await new Promise(r=>canvas.toBlob(r,'image/jpeg',q))
+   if(blob.size<=49152){attach({url:URL.createObjectURL(blob),data:new Uint8Array(await blob.arrayBuffer())});return}
+  }
+ }
+ notice('图片过大')
+}
+for(let id of ['file','photo'])$(id).onchange=async function(){
+ if(!this.files.length)return
+ const f=this.files[0]
+ try{
+  if(f.type.startsWith('image/')||/\.(png|jpe?g|webp|bmp|gif|avif)$/i.test(f.name)){
+   const img=await createImageBitmap(f)
+   try{await resize(img,img.width,img.height)}finally{img.close()}
+  }else{
+   if(!f.size||f.size>16384)return notice('文本或代码文件需在 1 B 至 16 KiB 之间')
+   const raw=await f.arrayBuffer()
+   let text
+   try{text=new TextDecoder('utf-8',{fatal:true}).decode(raw)}
+   catch{return notice('请选择 UTF-8 文本、代码或图片文件')}
+   if(!text.trim()||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text))return notice('文件为空或含二进制内容')
+   attach({name:f.name.replace(/[\r\n]/g,' '),data:enc(text)})
+  }
+ }catch{notice('文件无法读取，请检查格式')}finally{this.value=''}
+}
+const video=document.querySelector('video')
+async function camera(){
+ if(!navigator.mediaDevices){notice('电脑实时拍照请用 Start.cmd，也可选择图片');return $('photo').click()}
+ try{video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});$('cam').showModal()}
+ catch{notice('无法使用摄像头，请检查权限')}
+}
+$('cam').onclose=()=>video.srcObject?.getTracks().forEach(t=>t.stop())
+async function snap(){if(video.videoWidth){await resize(video,video.videoWidth,video.videoHeight);$('cam').close()}}
+function endMic(){mic?.stop();mic=null;$('record').classList.remove('active');$('micLabel').textContent=''}
+async function record(){
+ if(!mic&&photoData?.name)return notice('文本附件请配合键盘提问')
+ if(mic){continuous=false;mic.stop();$('micLabel').textContent='发送中';return}
+ if(busy)return
+ if(!code)return connect()
+ if(!navigator.mediaDevices)return notice('浏览器限制 HTTP 录音，请通过 Start.cmd 打开')
+ $('record').disabled=true
+ let context,source
+ try{
+  context=new AudioContext({sampleRate:16000})
+  await context.resume()
+  source=await navigator.mediaDevices.getUserMedia({audio:{deviceId:localStorage.input||undefined,channelCount:1}})
+  let input=context.createMediaStreamSource(source),node=context.createScriptProcessor(1024,1,1)
+  let frames=[],pending=new Int16Array(480),i=0,wake,done=false
+  node.onaudioprocess=e=>{
+   if(done)return
+   for(let v of e.inputBuffer.getChannelData(0)){
+    pending[i++]=Math.max(-32768,Math.min(32767,v*32768))
+    if(i===480){frames.push(new Uint8Array(pending.buffer));pending=new Int16Array(480);i=0;wake?.()}
+   }
+  }
+  mic={stop(){
+   if(done)return
+   done=true;node.disconnect();input.disconnect();source.getTracks().forEach(t=>t.stop());context.close()
+   if(i)frames.push(new Uint8Array(pending.buffer))
+   wake?.()
+  },async next(){if(!frames.length&&!done)await new Promise(r=>wake=r);return frames.shift()||bytes()}}
+  input.connect(node);node.connect(context.destination)
+  $('record').classList.add('active');$('micLabel').textContent='结束';phase('录音中…')
+  continuous=$('continuous').checked
+  if(busy)endMic();else submitChat(true)
+ }catch{source?.getTracks().forEach(t=>t.stop());if(context?.state=='running')context.close();endMic();notice('无法打开麦克风，请检查权限与输入设备')}
+ finally{$('record').disabled=false}
+}
+document.onvisibilitychange=()=>{if(document.hidden){continuous=false;mic?.stop()}}
+$('provision').onsubmit=async e=>{
+ e.preventDefault()
+ let form=e.target,button=form.querySelector('button'),result=$('result')
+ code=$('pair').value.trim()
+ let ssid=enc($('ssid').value),pwd=enc($('pwd').value),api=enc($('api').value.trim())
+ if(!ssid.length||ssid.length>32||pwd.length>63||(pwd.length&&pwd.length<8)||api.length>175){result.textContent='请检查 Wi-Fi 名称、密码和密钥长度';return}
+ button.disabled=true
+ try{
+  result.textContent='正在连接，请保持连接设备热点…'
+  await transact(c=>c.cmd('C',join(bytes(ssid.length,pwd.length),ssid,pwd,api)),true)
+  $('pwd').value=$('api').value=''
+  for(let i=0;i<32;i++){
+   await wait(1100)
+   let value
+   try{await transact(async c=>{value=await c.cmd('i')},true)}catch{continue}
+   if(/^\d+\./.test(value)){
+    result.textContent='已保存。请切回同一 Wi-Fi，打开 http://'+value+'/（设备码与热点密码相同）'
+    return
+   }
+   result.textContent=value
+   if(value.includes('失败'))return
+  }
+  result.textContent='未收到确认，请查看热点或通过 USB 查询地址。'
+ }catch(err){result.textContent=err.message}
+ finally{button.disabled=false}
+}
+if(location.pathname=='/setup'){$('app').hidden=true;$('setup').hidden=false}
+else connect()
+</script>
+</html>

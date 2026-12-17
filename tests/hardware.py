@@ -1,7 +1,5 @@
 """SuperMini 空板实测。先断开外接设备，运行时会驱动 3..8 引脚。"""
-from pathlib import Path
-import sys,json
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import json, time
 from simulator import Board
 b=Board('COM4')
 def io(code):
@@ -16,6 +14,15 @@ try:
         else:raise AssertionError(bad)
     assert io('write(8,0) delay(200) return read(8)')=='0'
     assert io('return write(8,1)')=='1'
+    # 复现 5 次亮灭正好耗尽 8 秒等待预算的边界。
+    assert io('for i=1,5 do write(8,0) delay(800) write(8,1) delay(800) end return read(8)')=='1'
+    assert io('pulse(8,800,800)')=='OK'
+    try:
+        time.sleep(10.0)
+        assert io('local a=read(8) delay(800) return {a,read(8)}')=='[1,0]'
+    finally:
+        assert io('return write(8,1)')=='1'
+    assert io('delay(1000) return read(8)')=='1'
     assert io('pwm(8,1,500) delay(100) local a=read(8) delay(500) return {a,read(8)}')=='[1,0]'
     assert io('pwm(8,50,500)')=='OK'
     assert io('pwm(8,1000,500) delay(200)')=='OK'
